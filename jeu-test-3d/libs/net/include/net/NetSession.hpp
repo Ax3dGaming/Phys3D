@@ -39,13 +39,16 @@ public:
         const std::string& serverName,
         const MapData& map,
         int maxPlayers = 8,
-        bool enableLanDiscovery = true
+        bool enableLanDiscovery = true,
+        const MatchSettings& settings = {}
     );
     void stop();
 
     /// Registers the Listen Server host's own local player directly in the simulation (zero latency).
     PlayerId addLocalPlayer(const std::string& name);
     void submitLocalInput(const PlayerInputCmd& cmd);
+    PlayerId addBot();
+    bool removeOneBot();
 
     void update(float frameDt);
 
@@ -53,6 +56,7 @@ public:
     [[nodiscard]] PlayerId localPlayerId() const noexcept { return m_localPlayerId; }
     [[nodiscard]] std::uint16_t port() const noexcept { return m_port; }
     [[nodiscard]] const GameSimulation& sim() const noexcept { return m_sim; }
+    [[nodiscard]] GameSimulation& simMutable() noexcept { return m_sim; }
     [[nodiscard]] const WorldSnapshot& latestSnapshot() const noexcept { return m_latestSnapshot; }
     [[nodiscard]] std::vector<SimEvent> drainLocalEvents();
 

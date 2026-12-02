@@ -79,16 +79,24 @@ cmake --build jeu-test-3d/build -j$(nproc)
 | `ZQSD` / `WASD` | Se déplacer |
 | `Souris` | Regarder autour |
 | `Espace` / `Shift` | Sauter / Courir (consomme de la stamina) |
-| `Clic gauche` | Tirer une boule physique |
-| `Clic droit` | Tir Laser Hitscan (dégâts PvP + impulsion sur objets) |
-| `E` | Explosion physique radiale |
-| `V` | **Gravity Shift** : marcher sur le mur / plafond visé (25 stamina) |
+| `A` (AZERTY) / `Q` (QWERTY) | **Grappin physique** : maintenir pour se balancer/tracter (`Espace` pour saut-catapulte !) |
+| `1` / `2` / `3` / Molette | Changer d'arme (**Pulse Rifle** / **Rocket Launcher** à recul propulsif / **Gravity Gun**) |
+| `Clic gauche` | Tirer avec l'arme active (le Gravity Gun inverse la gravité d'un ennemi ou crée un **Puits de Gravité 3s** qui dévie les projectiles !) |
+| `Clic droit` / `V` | **Gravity Shift** : marcher sur le mur / plafond visé (25 stamina) |
+| `C` | **Puits de Gravité (Singularité 3s)** : aspire joueurs/objets et courbe les balles/roquettes adverses |
 | `X` | Réinitialiser sa gravité personnelle |
-| `C` | **Grenade Vortex** : champ gravitationnel radial (6 s, 20 stamina) |
-| `B` / `G` | Inverser la gravité globale / Basculer Terre ↔ Lune |
+| `E` | Explosion physique radiale (fait sauter les bidons rouges & murs destructibles !) |
+| `B` / `G` | Inverser la gravité globale (écrase les ennemis sous les caisses/sphères lourdes !) / Basculer Terre ↔ Lune *(cooldown global partagé de 8 s)* |
+| `4` / `5` / `6` | Faire apparaître un cube / sphère / capsule dynamique (en Solo) |
 | `F2` | Basculer Jeu ↔ Éditeur d'arènes 3D (en Solo) |
 | `F3` | Panneau Réseau & Prédiction / Simulateur de latence (Client LAN) |
-| `Tab` | Menu Pause / Retour Menu Principal |
+| `Tab` | Menu Pause / **Ajouter ou Retirer des Bots IA** en cours de partie |
+
+### Modes de jeu & Nouveautés LAN
+- **Deathmatch FFA** & **Patate Chaude gravitationnel (Oddball)** : porter l'orbe doré fait gagner des points, alterne entre gravité flottante et ultra-lourde, et désactive les armes (grappin toujours actif).
+- **Mutateurs aléatoires à chaque manche** : *Gravité Lunaire*, *Inversion toutes les 15s*, *Balles Rebondissantes*, *Recul x3 (Rocket Jump!)*, *Grappin Infini*.
+- **Objets interactifs & Arènes destructibles** : bidons explosifs rouges (réaction en chaîne), sphères d'acier et caisses lourdes (kills par écrasement lors d'inversion de gravité), murs et ponts destructibles synchronisés en réseau.
+- **Drop-in / Drop-out + Bots IA + Ralenti final 3s** : rejoignez ou quittez une partie à tout moment, ajoutez/retirez des bots depuis `Tab`, et profitez d'un ralenti bullet-time (`0.22x`) sur le kill de la victoire !
 
 ### Dans l'Éditeur d'arènes 3D (`F2`)
 | Touche | Action |

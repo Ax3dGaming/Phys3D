@@ -65,6 +65,8 @@ FrameInput InputManager::poll(bool ignoreGameplayMouse, bool ignoreGameplayKeybo
             } else if (ev.button.button == SDL_BUTTON_RIGHT) {
                 out.raycastPushPressed = true;
             }
+        } else if (ev.type == SDL_MOUSEWHEEL && m_mouseCaptured && !ignoreGameplayMouse) {
+            out.weaponWheelDelta += ev.wheel.y;
         } else if (ev.type == SDL_KEYDOWN && !ev.key.repeat) {
             if (ev.key.keysym.scancode == SDL_SCANCODE_F2) {
                 out.toggleEditorPressed = true;
@@ -84,9 +86,18 @@ FrameInput InputManager::poll(bool ignoreGameplayMouse, bool ignoreGameplayKeybo
                 case SDL_SCANCODE_R:      out.resetPressed = true; break;
                 case SDL_SCANCODE_G:      out.toggleGravityPressed = true; break;
                 case SDL_SCANCODE_F:      out.toggleDebugPressed = true; break;
-                case SDL_SCANCODE_1:      out.spawnBoxPressed = true; break;
-                case SDL_SCANCODE_2:      out.spawnSpherePressed = true; break;
-                case SDL_SCANCODE_3:      out.spawnCapsulePressed = true; break;
+                case SDL_SCANCODE_1:
+                case SDL_SCANCODE_KP_1:   out.weaponSelect = 1; break;
+                case SDL_SCANCODE_2:
+                case SDL_SCANCODE_KP_2:   out.weaponSelect = 2; break;
+                case SDL_SCANCODE_3:
+                case SDL_SCANCODE_KP_3:   out.weaponSelect = 3; break;
+                case SDL_SCANCODE_4:
+                case SDL_SCANCODE_KP_4:   out.spawnBoxPressed = true; break;
+                case SDL_SCANCODE_5:
+                case SDL_SCANCODE_KP_5:   out.spawnSpherePressed = true; break;
+                case SDL_SCANCODE_6:
+                case SDL_SCANCODE_KP_6:   out.spawnCapsulePressed = true; break;
                 case SDL_SCANCODE_E:      out.explodePressed = true; break;
                 case SDL_SCANCODE_V:      out.gravityShiftPressed = true; break;
                 case SDL_SCANCODE_X:      out.gravityResetPressed = true; break;
@@ -97,6 +108,10 @@ FrameInput InputManager::poll(bool ignoreGameplayMouse, bool ignoreGameplayKeybo
         }
     }
 
+    if (!ignoreGameplayMouse && m_mouseCaptured) {
+        out.shootHeld = (SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON(SDL_BUTTON_LEFT)) != 0;
+    }
+
     if (!ignoreGameplayKeyboard) {
         const Uint8* keys = SDL_GetKeyboardState(nullptr);
         if (keys[SDL_SCANCODE_W] || keys[SDL_SCANCODE_UP])    out.moveForward += 1.0f;
@@ -104,6 +119,7 @@ FrameInput InputManager::poll(bool ignoreGameplayMouse, bool ignoreGameplayKeybo
         if (keys[SDL_SCANCODE_D] || keys[SDL_SCANCODE_RIGHT]) out.moveRight   += 1.0f;
         if (keys[SDL_SCANCODE_A] || keys[SDL_SCANCODE_LEFT])  out.moveRight   -= 1.0f;
         out.sprint = (keys[SDL_SCANCODE_LSHIFT] || keys[SDL_SCANCODE_RSHIFT]) != 0;
+        out.grappleHeld = (keys[SDL_SCANCODE_Q]) != 0; // 'A' on AZERTY, 'Q' on QWERTY!
     }
 
     return out;

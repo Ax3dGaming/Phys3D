@@ -51,7 +51,13 @@ public:
     void drawCapsule(const phys3d::Transform& tf, float radius, float halfHeight, const Color4& color, bool isTrigger = false);
 
     void drawDebugLines(const std::vector<DebugLine>& lines, bool alwaysOnTop = false);
-    void drawCrosshair(int width, int height, bool hitHighlight = false);
+    void drawCrosshair(
+        int width,
+        int height,
+        bool hitHighlight = false,
+        float hitmarkerAlpha = 0.0f,
+        bool isKillHitmarker = false
+    );
     void drawHud(int width, int height, const HudState& hud);
 
     static phys3d::Mat4 makeScale(const phys3d::Vec3& s) noexcept;

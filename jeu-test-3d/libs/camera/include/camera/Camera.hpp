@@ -38,8 +38,8 @@ public:
     [[nodiscard]] phys3d::Vec3 target() const noexcept { return m_position + forward(); }
 
     [[nodiscard]] phys3d::Mat4 viewMatrix() const noexcept;
-    [[nodiscard]] phys3d::Mat4 projectionMatrix(float aspect, float nearZ = 0.1f, float farZ = 250.0f) const noexcept;
-    [[nodiscard]] phys3d::Mat4 viewProjectionMatrix(float aspect, float nearZ = 0.1f, float farZ = 250.0f) const noexcept;
+    [[nodiscard]] phys3d::Mat4 projectionMatrix(float aspect, float nearZ = 0.1f, float farZ = 380.0f) const noexcept;
+    [[nodiscard]] phys3d::Mat4 viewProjectionMatrix(float aspect, float nearZ = 0.1f, float farZ = 380.0f) const noexcept;
 
 private:
     phys3d::Vec3 m_position{0.0f, 2.0f, 10.0f};

@@ -116,15 +116,21 @@ std::vector<std::uint8_t> encodeClientInput(const PlayerInputCmd& cmd) {
     w.write(cmd.yaw);
     w.write(cmd.pitch);
     w.write(cmd.buttons);
+    w.write(static_cast<std::uint8_t>(cmd.weapon));
     return w.buf;
 }
 
 bool decodeClientInput(const std::uint8_t* data, std::size_t size, PlayerInputCmd& outCmd) {
     ByteReader r(data, size);
     std::uint8_t type = 0;
-    return r.read(type) && type == static_cast<std::uint8_t>(PacketType::ClientInput) &&
-           r.read(outCmd.tick) && r.read(outCmd.moveForward) && r.read(outCmd.moveRight) &&
-           r.read(outCmd.yaw) && r.read(outCmd.pitch) && r.read(outCmd.buttons);
+    std::uint8_t weap = 0;
+    if (!r.read(type) || type != static_cast<std::uint8_t>(PacketType::ClientInput) ||
+        !r.read(outCmd.tick) || !r.read(outCmd.moveForward) || !r.read(outCmd.moveRight) ||
+        !r.read(outCmd.yaw) || !r.read(outCmd.pitch) || !r.read(outCmd.buttons) || !r.read(weap)) {
+        return false;
+    }
+    outCmd.weapon = (weap <= 2) ? static_cast<WeaponType>(weap) : WeaponType::PulseRifle;
+    return true;
 }
 
 std::vector<std::uint8_t> encodeWorldSnapshot(const WorldSnapshot& snap) {
@@ -133,8 +139,23 @@ std::vector<std::uint8_t> encodeWorldSnapshot(const WorldSnapshot& snap) {
     w.write(static_cast<std::uint8_t>(PacketType::WorldSnapshot));
     w.write(snap.tick);
     w.write(snap.simTime);
-    const std::uint8_t flags = static_cast<std::uint8_t>((snap.lowGravity ? 1u : 0u) | (snap.invertedGravity ? 2u : 0u));
+    const std::uint8_t flags = static_cast<std::uint8_t>(
+        (snap.lowGravity ? 1u : 0u) |
+        (snap.invertedGravity ? 2u : 0u) |
+        (snap.matchOver ? 4u : 0u) |
+        (snap.slowMoActive ? 8u : 0u) |
+        (snap.oddballHeavyPhase ? 16u : 0u)
+    );
     w.write(flags);
+    w.write(snap.globalGravityCooldown);
+    w.write(static_cast<std::uint8_t>(snap.gameMode));
+    w.write(static_cast<std::uint8_t>(snap.activeMutator));
+    w.write(snap.mutatorCountdown);
+    w.write(snap.oddballCarrierId);
+    w.write(static_cast<std::int16_t>(snap.fragLimit));
+    w.write(snap.winnerId);
+    w.writeString(snap.winnerName);
+    w.write(snap.matchRestartTimer);
 
     const std::uint16_t pCount = static_cast<std::uint16_t>(snap.players.size());
     w.write(pCount);
@@ -153,8 +174,16 @@ std::vector<std::uint8_t> encodeWorldSnapshot(const WorldSnapshot& snap) {
         w.write(p.maxStamina);
         w.write(p.damageFlash);
         w.write(p.healFlash);
-        const std::uint8_t pFlags = static_cast<std::uint8_t>((p.alive ? 1u : 0u) | (p.exhausted ? 2u : 0u));
+        const std::uint8_t pFlags = static_cast<std::uint8_t>(
+            (p.alive ? 1u : 0u) |
+            (p.exhausted ? 2u : 0u) |
+            (p.isBot ? 4u : 0u) |
+            (p.grappleActive ? 8u : 0u)
+        );
         w.write(pFlags);
+        w.writeVec3(p.grappleAnchor);
+        w.write(static_cast<std::uint8_t>(p.weapon));
+        w.write(p.weaponCooldownRatio);
         w.write(static_cast<std::int16_t>(p.kills));
         w.write(static_cast<std::int16_t>(p.deaths));
         w.writeColor(p.color);
@@ -200,26 +229,44 @@ bool decodeWorldSnapshot(const std::uint8_t* data, std::size_t size, WorldSnapsh
 
     WorldSnapshot snap{};
     std::uint8_t flags = 0;
-    if (!r.read(snap.tick) || !r.read(snap.simTime) || !r.read(flags)) return false;
+    std::uint8_t gameMode = 0;
+    std::uint8_t mutator = 0;
+    std::int16_t fragLimit = 10;
+    if (!r.read(snap.tick) || !r.read(snap.simTime) || !r.read(flags) || !r.read(snap.globalGravityCooldown) ||
+        !r.read(gameMode) || !r.read(mutator) || !r.read(snap.mutatorCountdown) || !r.read(snap.oddballCarrierId) ||
+        !r.read(fragLimit) || !r.read(snap.winnerId) || !r.readString(snap.winnerName, 64) ||
+        !r.read(snap.matchRestartTimer)) {
+        return false;
+    }
     snap.lowGravity = (flags & 1u) != 0;
     snap.invertedGravity = (flags & 2u) != 0;
+    snap.matchOver = (flags & 4u) != 0;
+    snap.slowMoActive = (flags & 8u) != 0;
+    snap.oddballHeavyPhase = (flags & 16u) != 0;
+    snap.gameMode = (gameMode <= 1) ? static_cast<GameModeType>(gameMode) : GameModeType::Deathmatch;
+    snap.activeMutator = (mutator <= 5) ? static_cast<RoundMutator>(mutator) : RoundMutator::None;
+    snap.fragLimit = fragLimit;
 
     std::uint16_t pCount = 0;
     if (!r.read(pCount) || pCount > 64) return false;
     snap.players.resize(pCount);
     for (auto& p : snap.players) {
-        std::uint8_t pFlags = 0;
+        std::uint8_t pFlags = 0, weap = 0;
         std::int16_t kills = 0, deaths = 0;
         if (!r.read(p.id) || !r.readString(p.name, 64) || !r.read(p.lastInputTick) ||
             !r.readVec3(p.position) || !r.readVec3(p.velocity) || !r.readQuat(p.gravityBasis) ||
             !r.read(p.yaw) || !r.read(p.pitch) ||
             !r.read(p.health) || !r.read(p.maxHealth) || !r.read(p.stamina) || !r.read(p.maxStamina) ||
             !r.read(p.damageFlash) || !r.read(p.healFlash) ||
-            !r.read(pFlags) || !r.read(kills) || !r.read(deaths) || !r.readColor(p.color)) {
+            !r.read(pFlags) || !r.readVec3(p.grappleAnchor) || !r.read(weap) || !r.read(p.weaponCooldownRatio) ||
+            !r.read(kills) || !r.read(deaths) || !r.readColor(p.color)) {
             return false;
         }
         p.alive = (pFlags & 1u) != 0;
         p.exhausted = (pFlags & 2u) != 0;
+        p.isBot = (pFlags & 4u) != 0;
+        p.grappleActive = (pFlags & 8u) != 0;
+        p.weapon = (weap <= 2) ? static_cast<WeaponType>(weap) : WeaponType::PulseRifle;
         p.kills = kills;
         p.deaths = deaths;
     }
@@ -269,6 +316,9 @@ std::vector<std::uint8_t> encodeSimEvents(const std::vector<SimEvent>& events) {
         w.writeVec3(ev.end);
         w.write(ev.radius);
         w.writeColor(ev.color);
+        w.write(ev.actorId);
+        w.write(static_cast<std::uint8_t>(ev.flag ? 1 : 0));
+        w.writeString(ev.text);
     }
     return w.buf;
 }
@@ -282,11 +332,14 @@ bool decodeSimEvents(const std::uint8_t* data, std::size_t size, std::vector<Sim
     }
     outEvents.resize(count);
     for (auto& ev : outEvents) {
-        std::uint8_t et = 0;
-        if (!r.read(et) || !r.readVec3(ev.start) || !r.readVec3(ev.end) || !r.read(ev.radius) || !r.readColor(ev.color)) {
+        std::uint8_t et = 0, flag = 0;
+        if (!r.read(et) || !r.readVec3(ev.start) || !r.readVec3(ev.end) ||
+            !r.read(ev.radius) || !r.readColor(ev.color) || !r.read(ev.actorId) ||
+            !r.read(flag) || !r.readString(ev.text, 128)) {
             return false;
         }
         ev.type = static_cast<SimEventType>(et);
+        ev.flag = (flag != 0);
     }
     return true;
 }

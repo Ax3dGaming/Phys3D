@@ -16,14 +16,21 @@ struct FrameInput {
     float moveRight{0.0f};
     bool sprint{false};
     bool jumpPressed{false};
+    bool grappleHeld{false};
 
     // Mouse look delta (filtered against Wayland/Hyprland warp spikes)
     int mouseDeltaX{0};
     int mouseDeltaY{0};
 
-    // One-shot actions
+    // One-shot & held actions
     bool shootPressed{false};
+    bool shootHeld{false};
     bool raycastPushPressed{false};
+    // Weapon selection (1/2/3 + numpad + mouse wheel)
+    int weaponSelect{0}; // 0 = no change, 1 = Pulse, 2 = Rocket, 3 = GravityGun
+    int weaponWheelDelta{0};
+
+    // Sandbox prop spawning (4/5/6 in Solo mode)
     bool spawnBoxPressed{false};
     bool spawnSpherePressed{false};
     bool spawnCapsulePressed{false};

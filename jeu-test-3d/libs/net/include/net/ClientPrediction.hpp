@@ -44,7 +44,8 @@ public:
     [[nodiscard]] const PredictionStats& stats() const noexcept { return m_stats; }
 
 private:
-    bool isGrounded() const;
+    bool sampleGround(phys3d::Vec3& outGroundVel) const;
+    void syncKinematicsToTime(float simTime);
     void simulateStep(const PlayerInputCmd& cmd, float fixedDt);
     void syncGravityFromSnapshot(const WorldSnapshot& snap);
 
@@ -56,6 +57,23 @@ private:
     phys3d::BodyId m_playerBodyId{phys3d::INVALID_BODY_ID};
     std::unordered_map<phys3d::BodyId, phys3d::Vec3> m_jumpPads;
     std::vector<phys3d::Vec3> m_pendingJumpImpulses;
+    struct DestructibleProxy {
+        phys3d::BodyId bodyId{phys3d::INVALID_BODY_ID};
+        std::size_t mapBlockIndex{0};
+        phys3d::Vec3 position{0.0f, 0.0f, 0.0f};
+    };
+    struct KinematicProxy {
+        phys3d::BodyId bodyId{phys3d::INVALID_BODY_ID};
+        phys3d::Vec3 basePos{0.0f, 0.0f, 0.0f};
+        phys3d::Vec3 velAmp{0.0f, 0.0f, 0.0f};
+        phys3d::Vec3 velFreq{0.0f, 0.0f, 0.0f};
+    };
+    std::vector<DestructibleProxy> m_destructibleProxies;
+    std::vector<KinematicProxy> m_kinematics;
+    float m_simTime{0.0f};
+    bool m_wasGrounded{true};
+    phys3d::Vec3 m_lastGroundVel{0.0f, 0.0f, 0.0f};
+    bool m_prevMatchOver{false};
 
     phys3d::Quat m_gravityBasis{phys3d::Quat::identity()};
     phys3d::Vec3 m_visualErrorOffset{0.0f, 0.0f, 0.0f};
@@ -65,6 +83,10 @@ private:
     bool m_alive{true};
     bool m_lowGravity{false};
     bool m_invertedGravity{false};
+    RoundMutator m_activeMutator{RoundMutator::None};
+    bool m_grappleActive{false};
+    phys3d::Vec3 m_grappleAnchor{0.0f, 0.0f, 0.0f};
+    float m_grappleCooldown{0.0f};
     bool m_initialized{false};
     bool m_hasSyncedOnce{false};
 

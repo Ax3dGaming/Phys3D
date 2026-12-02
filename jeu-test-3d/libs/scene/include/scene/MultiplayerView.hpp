@@ -6,25 +6,33 @@
 #include "renderer/Renderer.hpp"
 #include "sim/GameSimulation.hpp"
 
+#include <deque>
+#include <string>
 #include <vector>
 
 namespace game {
 
-/// Converts local FrameInput + Camera orientation into a network-ready PlayerInputCmd.
+struct KillFeedEntry {
+    std::string text;
+    Color4 color{1.0f, 1.0f, 1.0f, 1.0f};
+    float timeLeft{6.0f};
+};
+
+/// Converts local FrameInput + Camera orientation + active weapon into a network-ready PlayerInputCmd.
 [[nodiscard]] PlayerInputCmd makePlayerInputCmd(
     const FrameInput& input,
     const Camera& camera,
-    std::uint32_t tick
+    std::uint32_t tick,
+    WeaponType weapon = WeaponType::PulseRifle
 ) noexcept;
 
 /// Client-side visual renderer for a multiplayer match (both Listen Server Host and Remote Clients).
 class MultiplayerView {
 public:
     void setMap(const MapData& map);
-    void pushEvents(const std::vector<SimEvent>& events);
+    void pushEvents(const std::vector<SimEvent>& events, PlayerId localPlayerId);
     void resetCameraState() noexcept { m_camInitialized = false; m_wasAlive = true; }
 
-    /// Smoothly syncs local camera position & gravity basis to the local player's authoritative state.
     void syncLocalCamera(
         Camera& camera,
         const WorldSnapshot& prevSnap,
@@ -34,7 +42,6 @@ public:
         float frameDt
     );
 
-    /// Syncs local camera directly to zero-latency client-side predicted state.
     void syncPredictedCamera(
         Camera& camera,
         const phys3d::Vec3& predictedPos,
@@ -57,6 +64,8 @@ public:
         int height
     );
 
+    [[nodiscard]] const std::deque<KillFeedEntry>& killfeed() const noexcept { return m_killfeed; }
+
 private:
     struct ActiveLaser {
         phys3d::Vec3 start;
@@ -74,6 +83,11 @@ private:
     MapData m_map;
     std::vector<ActiveLaser> m_lasers;
     std::vector<ActiveExplosion> m_explosions;
+    std::deque<KillFeedEntry> m_killfeed;
+
+    float m_hitmarkerTimer{0.0f};
+    bool m_hitmarkerIsKill{false};
+
     float m_time{0.0f};
     bool m_camInitialized{false};
     bool m_wasAlive{true};
@@ -81,4 +95,3 @@ private:
 };
 
 } // namespace game
-

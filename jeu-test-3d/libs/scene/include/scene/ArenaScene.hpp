@@ -6,6 +6,7 @@
 #include "map/MapData.hpp"
 #include "player/PlayerController.hpp"
 #include "renderer/Renderer.hpp"
+#include "sim/GameSimulation.hpp"
 
 #include <cstdint>
 #include <phys3d/phys3d.hpp>
@@ -35,6 +36,8 @@ struct SceneStats {
     float maxStamina{100.0f};
     bool alive{true};
     bool exhausted{false};
+    WeaponType activeWeapon{WeaponType::PulseRifle};
+    float weaponCooldownRatio{0.0f};
     phys3d::Vec3 playerUp{0.0f, 1.0f, 0.0f};
 };
 
@@ -50,6 +53,11 @@ public:
     void render(Renderer& renderer, const Camera& camera, int width, int height);
 
     void shootBall(const phys3d::Vec3& origin, const phys3d::Vec3& dir);
+    void fireActiveWeapon(const phys3d::Vec3& origin, const phys3d::Vec3& dir);
+    void firePulseRifle(const phys3d::Vec3& origin, const phys3d::Vec3& dir);
+    void fireRocketLauncher(const phys3d::Vec3& origin, const phys3d::Vec3& dir);
+    void fireGravityDisruptor(const phys3d::Vec3& origin, const phys3d::Vec3& dir);
+    void detonateAt(const phys3d::Vec3& center, float radius);
     void raycastPush(const phys3d::Vec3& origin, const phys3d::Vec3& dir);
     void spawnShape(phys3d::ShapeType shape, const phys3d::Vec3& origin, const phys3d::Vec3& dir);
     void triggerExplosion(const phys3d::Vec3& origin, const phys3d::Vec3& dir);
@@ -85,6 +93,11 @@ private:
     struct PendingJump {
         phys3d::BodyId bodyId{phys3d::INVALID_BODY_ID};
         phys3d::Vec3 impulse{0.0f, 14.5f, 0.0f};
+    };
+
+    struct PendingRocketDetonation {
+        phys3d::BodyId rocketBodyId{phys3d::INVALID_BODY_ID};
+        phys3d::Vec3 position{0.0f, 0.0f, 0.0f};
     };
 
     struct LaserEffect {
@@ -126,7 +139,14 @@ private:
     std::unordered_set<phys3d::BodyId> m_targetIds;
     std::unordered_set<phys3d::BodyId> m_scoredTargets;
     std::vector<phys3d::BodyId> m_projectiles;
+    std::unordered_set<phys3d::BodyId> m_rockets;
+    std::vector<PendingRocketDetonation> m_pendingDetonations;
     std::vector<PendingJump> m_pendingJumpLaunches;
+
+    WeaponType m_activeWeapon{WeaponType::PulseRifle};
+    float m_shootCooldown{0.0f};
+    float m_shootCooldownMax{0.22f};
+    float m_hitmarkerTimer{0.0f};
 
     std::vector<LaserEffect> m_lasers;
     std::vector<ExplosionEffect> m_explosions;

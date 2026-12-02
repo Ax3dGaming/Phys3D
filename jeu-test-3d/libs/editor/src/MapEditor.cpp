@@ -485,6 +485,12 @@ void MapEditor::drawTopToolbar(EditorResult& res) {
                 m_selKind = EditorSelectionKind::None;
                 m_statusMsg = "Preset Gravity Cube charge.";
             }
+            if (ImGui::MenuItem("Titan Skyport (Geante)")) {
+                m_map = MapSerializer::createTitanArena();
+                m_filePath = m_mapsDir + "/titan_station.json";
+                m_selKind = EditorSelectionKind::None;
+                m_statusMsg = "Preset Titan Skyport charge.";
+            }
             if (ImGui::MenuItem("Nouvelle Arene Vide")) {
                 m_map = MapSerializer::createEmptyArena("Nouvelle Arene");
                 m_filePath = m_mapsDir + "/custom_arena.json";
@@ -559,6 +565,38 @@ void MapEditor::drawLeftPaletteAndOutliner() {
                 b.radius = 0.5f;
                 b.material.restitution = 0.75f;
                 b.color = {0.22f, 0.80f, 0.62f, 1.0f};
+                m_map.blocks.push_back(b);
+                m_selKind = EditorSelectionKind::Block;
+                m_selIndex = static_cast<int>(m_map.blocks.size()) - 1;
+            }
+
+            if (ImGui::Button("Bidon Explosif", ImVec2(120, 0))) {
+                MapBlock b;
+                b.name = "Bidon_" + std::to_string(m_map.blocks.size() + 1);
+                b.shape = ShapeType::Capsule;
+                b.bodyType = BodyType::Dynamic;
+                b.position = spawnPosAhead();
+                b.radius = 0.38f;
+                b.halfHeight = 0.52f;
+                b.mass = 3.0f;
+                b.color = {0.92f, 0.16f, 0.14f, 1.0f};
+                b.isExplosive = true;
+                b.blockHealth = 20.0f;
+                m_map.blocks.push_back(b);
+                m_selKind = EditorSelectionKind::Block;
+                m_selIndex = static_cast<int>(m_map.blocks.size()) - 1;
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Mur Destructible", ImVec2(120, 0))) {
+                MapBlock b;
+                b.name = "Destr_" + std::to_string(m_map.blocks.size() + 1);
+                b.shape = ShapeType::Box;
+                b.bodyType = BodyType::Static;
+                b.position = spawnPosAhead();
+                b.halfExtents = {2.0f, 1.5f, 0.4f};
+                b.color = {0.72f, 0.56f, 0.36f, 1.0f};
+                b.isDestructible = true;
+                b.blockHealth = 50.0f;
                 m_map.blocks.push_back(b);
                 m_selKind = EditorSelectionKind::Block;
                 m_selIndex = static_cast<int>(m_map.blocks.size()) - 1;
@@ -783,9 +821,14 @@ void MapEditor::drawRightInspector() {
             if (b.bodyType == BodyType::Dynamic) {
                 ImGui::DragFloat("Masse", &b.mass, 0.1f, 0.1f, 200.0f);
                 ImGui::Checkbox("Cible doree", &b.isTarget);
+                ImGui::Checkbox("Bidon Explosif", &b.isExplosive);
             } else if (b.bodyType == BodyType::Kinematic) {
                 ImGui::DragFloat3("Vit. Ampl.", &b.kinematicVelAmp.x, 0.2f);
                 ImGui::DragFloat3("Vit. Freq.", &b.kinematicVelFreq.x, 0.1f);
+            }
+            ImGui::Checkbox("Destructible", &b.isDestructible);
+            if (b.isDestructible || b.isExplosive) {
+                ImGui::DragFloat("PV Bloc", &b.blockHealth, 2.0f, 5.0f, 500.0f);
             }
 
             ImGui::DragFloat("Rebond", &b.material.restitution, 0.02f, 0.0f, 1.0f);
@@ -858,7 +901,7 @@ void MapEditor::renderScene(Renderer& renderer, int width, int height) {
     renderer.setWireframe(false);
 
     if (m_map.hasGroundPlane) {
-        renderer.drawGround(m_map.groundY, 180.0f, toColor4(m_map.groundColor));
+        renderer.drawGround(m_map.groundY, 260.0f, toColor4(m_map.groundColor));
     }
 
     // Draw all blocks

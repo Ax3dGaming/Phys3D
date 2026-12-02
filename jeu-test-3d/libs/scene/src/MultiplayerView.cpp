@@ -22,25 +22,32 @@ const PlayerNetState* findPlayer(const WorldSnapshot& snap, PlayerId id) {
 
 } // namespace
 
-PlayerInputCmd makePlayerInputCmd(const FrameInput& input, const Camera& camera, std::uint32_t tick) noexcept {
+PlayerInputCmd makePlayerInputCmd(
+    const FrameInput& input,
+    const Camera& camera,
+    std::uint32_t tick,
+    WeaponType weapon
+) noexcept {
     PlayerInputCmd cmd;
     cmd.tick = tick;
     cmd.moveForward = input.moveForward;
     cmd.moveRight = input.moveRight;
     cmd.yaw = camera.yaw();
     cmd.pitch = camera.pitch();
+    cmd.weapon = weapon;
 
     std::uint16_t b = 0;
-    if (input.sprint)                     b |= BTN_SPRINT;
-    if (input.jumpPressed)                b |= BTN_JUMP;
-    if (input.shootPressed)               b |= BTN_SHOOT;
-    if (input.raycastPushPressed)         b |= BTN_RAYCAST_PUSH;
-    if (input.explodePressed)             b |= BTN_EXPLODE;
-    if (input.gravityShiftPressed)        b |= BTN_GRAVITY_SHIFT;
-    if (input.gravityResetPressed)        b |= BTN_GRAVITY_RESET;
-    if (input.gravityVortexPressed)       b |= BTN_GRAVITY_VORTEX;
-    if (input.invertGlobalGravityPressed) b |= BTN_INVERT_GLOBAL;
-    if (input.toggleGravityPressed)       b |= BTN_TOGGLE_LOW_G;
+    if (input.sprint)                        b |= BTN_SPRINT;
+    if (input.jumpPressed)                   b |= BTN_JUMP;
+    if (input.shootPressed || input.shootHeld) b |= BTN_SHOOT;
+    if (input.raycastPushPressed)            b |= BTN_RAYCAST_PUSH;
+    if (input.explodePressed)                b |= BTN_EXPLODE;
+    if (input.gravityShiftPressed)           b |= BTN_GRAVITY_SHIFT;
+    if (input.gravityResetPressed)           b |= BTN_GRAVITY_RESET;
+    if (input.gravityVortexPressed)          b |= BTN_GRAVITY_VORTEX;
+    if (input.invertGlobalGravityPressed)    b |= BTN_INVERT_GLOBAL;
+    if (input.toggleGravityPressed)          b |= BTN_TOGGLE_LOW_G;
+    if (input.grappleHeld)                   b |= BTN_GRAPPLE;
     cmd.buttons = b;
     return cmd;
 }
@@ -49,22 +56,37 @@ void MultiplayerView::setMap(const MapData& map) {
     m_map = map;
     m_lasers.clear();
     m_explosions.clear();
+    m_killfeed.clear();
+    m_hitmarkerTimer = 0.0f;
+    m_hitmarkerIsKill = false;
     m_camInitialized = false;
     m_wasAlive = true;
 }
 
-void MultiplayerView::pushEvents(const std::vector<SimEvent>& events) {
+void MultiplayerView::pushEvents(const std::vector<SimEvent>& events, PlayerId localPlayerId) {
     for (const auto& ev : events) {
         if (ev.type == SimEventType::Laser) {
             m_lasers.push_back({ev.start, ev.end, toColor4(ev.color), 0.24f});
         } else if (ev.type == SimEventType::Explosion) {
             m_explosions.push_back({ev.start, ev.radius, 0.35f});
+        } else if (ev.type == SimEventType::HitConfirm) {
+            if (ev.actorId == localPlayerId) {
+                m_hitmarkerTimer = ev.flag ? 0.32f : 0.18f;
+                m_hitmarkerIsKill = ev.flag;
+            }
+        } else if (ev.type == SimEventType::KillFeed && !ev.text.empty()) {
+            m_killfeed.push_back({ev.text, toColor4(ev.color), 6.0f});
+            while (m_killfeed.size() > 5) {
+                m_killfeed.pop_front();
+            }
         }
     }
 }
 
 void MultiplayerView::updateEffects(float dt) {
     m_time += dt;
+    m_hitmarkerTimer = std::max(0.0f, m_hitmarkerTimer - dt);
+
     for (auto it = m_lasers.begin(); it != m_lasers.end(); ) {
         it->timeLeft -= dt;
         if (it->timeLeft <= 0.0f) it = m_lasers.erase(it);
@@ -73,6 +95,11 @@ void MultiplayerView::updateEffects(float dt) {
     for (auto it = m_explosions.begin(); it != m_explosions.end(); ) {
         it->timeLeft -= dt;
         if (it->timeLeft <= 0.0f) it = m_explosions.erase(it);
+        else ++it;
+    }
+    for (auto it = m_killfeed.begin(); it != m_killfeed.end(); ) {
+        it->timeLeft -= dt;
+        if (it->timeLeft <= 0.0f) it = m_killfeed.erase(it);
         else ++it;
     }
 }
@@ -152,11 +179,11 @@ void MultiplayerView::render(
 
     // 1. Static map geometry
     if (m_map.hasGroundPlane) {
-        renderer.drawGround(m_map.groundY, 180.0f, toColor4(m_map.groundColor));
+        renderer.drawGround(m_map.groundY, 260.0f, toColor4(m_map.groundColor));
     }
 
     for (const MapBlock& b : m_map.blocks) {
-        if (b.bodyType != BodyType::Static) continue;
+        if (b.bodyType != BodyType::Static || b.isDestructible) continue;
         const Transform tf(b.position, eulerDegToQuat(b.rotationDeg));
         const Color4 col = toColor4(b.color);
         if (b.shape == ShapeType::Sphere) {
@@ -192,11 +219,9 @@ void MultiplayerView::render(
         }
     }
 
-    // 3. Remote players (capsules aligned with their gravity + visor showing look direction!)
+    // 3. Remote players + Grappling Hook cables (all players) + Oddball carrier halo
     std::vector<DebugLine> lines;
     for (const auto& p : currSnap.players) {
-        if (p.id == localPlayerId) continue;
-
         Vec3 pos = p.position;
         Quat gBasis = p.gravityBasis;
         float yaw = p.yaw;
@@ -208,6 +233,29 @@ void MultiplayerView::render(
             pitch = prev->pitch + (p.pitch - prev->pitch) * alpha;
         }
 
+        const Quat lookRot = (gBasis * Quat::fromAxisAngle(Vec3::unitY(), -yaw) * Quat::fromAxisAngle(Vec3::unitX(), pitch)).normalized();
+        const Vec3 up = gBasis.rotate(Vec3::unitY()).normalized();
+        const Vec3 right = lookRot.rotate({1.0f, 0.0f, 0.0f});
+        const Vec3 fwd = lookRot.rotate({0.0f, 0.0f, -1.0f});
+
+        // Grappling Hook taut glowing cable (visible for local AND remote players!)
+        if (p.alive && p.grappleActive) {
+            const Vec3 cableOrigin = (p.id == localPlayerId)
+                ? (camera.position() - camera.gravityUp() * 0.24f + camera.right() * 0.28f + camera.forward() * 0.35f)
+                : (pos + up * 0.40f + right * 0.28f);
+            const Color4 cableCol{0.25f, 0.96f, 1.0f, 1.0f};
+            const Color4 coreCol{1.0f, 0.92f, 0.35f, 1.0f};
+            lines.push_back({cableOrigin, p.grappleAnchor, cableCol});
+            lines.push_back({cableOrigin + up * 0.025f, p.grappleAnchor, coreCol});
+            // Anchor cross star
+            const float s = 0.28f;
+            lines.push_back({p.grappleAnchor - Vec3{s, 0, 0}, p.grappleAnchor + Vec3{s, 0, 0}, coreCol});
+            lines.push_back({p.grappleAnchor - Vec3{0, s, 0}, p.grappleAnchor + Vec3{0, s, 0}, coreCol});
+            lines.push_back({p.grappleAnchor - Vec3{0, 0, s}, p.grappleAnchor + Vec3{0, 0, s}, coreCol});
+        }
+
+        if (p.id == localPlayerId) continue;
+
         Color4 bodyCol = toColor4(p.color);
         if (!p.alive) {
             bodyCol = {0.35f, 0.35f, 0.38f, 1.0f};
@@ -217,15 +265,34 @@ void MultiplayerView::render(
         renderer.drawCapsule(Transform(pos, gBasis), 0.42f, 0.65f, bodyCol, false);
 
         // Visor / weapon indicator pointing where this remote player is aiming
-        const Quat lookRot = (gBasis * Quat::fromAxisAngle(Vec3::unitY(), -yaw) * Quat::fromAxisAngle(Vec3::unitX(), pitch)).normalized();
-        const Vec3 up = gBasis.rotate(Vec3::unitY()).normalized();
-        const Vec3 fwd = lookRot.rotate({0.0f, 0.0f, -1.0f});
         const Vec3 eyePos = pos + up * 0.68f;
         const Vec3 visorPos = eyePos + fwd * 0.34f;
         renderer.drawBox(Transform(visorPos, lookRot), {0.22f, 0.11f, 0.16f}, {0.10f, 0.14f, 0.20f, 1.0f}, false);
 
         if (p.alive) {
             lines.push_back({visorPos, visorPos + fwd * 1.4f, {bodyCol.r, bodyCol.g, bodyCol.b, 0.9f}});
+        }
+
+        // Oddball (Patate Chaude) carrier golden beacon sphere + halo ring!
+        if (p.alive && currSnap.oddballCarrierId == p.id) {
+            const Vec3 orbPos = pos + up * 1.48f;
+            const Color4 orbCol = currSnap.oddballHeavyPhase
+                ? Color4{1.0f, 0.42f, 0.12f, 1.0f}
+                : Color4{1.0f, 0.90f, 0.18f, 1.0f};
+            renderer.drawSphere(Transform(orbPos), 0.32f, orbCol, false);
+            const int segs = 16;
+            const float haloR = 0.85f + 0.12f * std::sin(m_time * 6.0f);
+            Vec3 t1, t2;
+            computeBasis(up, t1, t2);
+            for (int i = 0; i < segs; ++i) {
+                const float a0 = (static_cast<float>(i) / segs) * 2.0f * PI + m_time * 2.0f;
+                const float a1 = (static_cast<float>(i + 1) / segs) * 2.0f * PI + m_time * 2.0f;
+                lines.push_back({
+                    pos + (t1 * std::cos(a0) + t2 * std::sin(a0)) * haloR,
+                    pos + (t1 * std::cos(a1) + t2 * std::sin(a1)) * haloR,
+                    orbCol
+                });
+            }
         }
     }
 
@@ -240,24 +307,39 @@ void MultiplayerView::render(
             col.a *= clamp(z.lifetime / z.maxLifetime, 0.2f, 1.0f);
         }
         if (z.isSphere) {
+            if (z.mode == GravityZoneMode::Radial) {
+                // Dark singularity core inside translucent gravity well
+                renderer.drawSphere(z.transform, 0.62f, {0.06f, 0.02f, 0.14f, 1.0f}, false);
+            }
             renderer.drawSphere(z.transform, z.radius, col, true);
         } else {
             renderer.drawBox(z.transform, z.halfExtents, col, true);
         }
 
         if (z.isSphere) {
-            const float phase = std::fmod(m_time * 1.4f, 1.0f);
-            const float r = z.radius * (z.mode == GravityZoneMode::Radial ? (1.0f - phase * 0.75f) : (0.75f + 0.12f * std::sin(m_time * 2.5f)));
-            const Color4 c{0.45f, 0.88f, 1.0f, 0.85f};
+            const float phase = std::fmod(m_time * 1.8f, 1.0f);
+            const float r = z.radius * (z.mode == GravityZoneMode::Radial ? (1.0f - phase * 0.80f) : (0.75f + 0.12f * std::sin(m_time * 2.5f)));
+            const Color4 c = (z.mode == GravityZoneMode::Radial)
+                ? Color4{0.72f, 0.32f, 1.0f, 0.95f}
+                : Color4{0.45f, 0.88f, 1.0f, 0.85f};
             const int segs = 24;
             for (int i = 0; i < segs; ++i) {
-                const float a0 = (static_cast<float>(i) / segs) * 2.0f * PI;
-                const float a1 = (static_cast<float>(i + 1) / segs) * 2.0f * PI;
+                const float a0 = (static_cast<float>(i) / segs) * 2.0f * PI + m_time * 1.6f;
+                const float a1 = (static_cast<float>(i + 1) / segs) * 2.0f * PI + m_time * 1.6f;
                 lines.push_back({
                     z.transform.position + Vec3{std::cos(a0) * r, 0.0f, std::sin(a0) * r},
                     z.transform.position + Vec3{std::cos(a1) * r, 0.0f, std::sin(a1) * r},
                     c
                 });
+                if (z.mode == GravityZoneMode::Radial) {
+                    const float b0 = -a0;
+                    const float b1 = -a1;
+                    lines.push_back({
+                        z.transform.position + Vec3{std::cos(b0) * r * 0.7f, std::sin(b0) * r * 0.7f, 0.0f},
+                        z.transform.position + Vec3{std::cos(b1) * r * 0.7f, std::sin(b1) * r * 0.7f, 0.0f},
+                        {0.25f, 0.90f, 1.0f, 0.90f}
+                    });
+                }
             }
         } else if (z.mode == GravityZoneMode::Directional && z.gravity.lengthSq() > 0.1f) {
             const Vec3 dir = z.gravity.normalized();
@@ -298,7 +380,8 @@ void MultiplayerView::render(
     }
 
     renderer.drawDebugLines(lines, false);
-    renderer.drawCrosshair(width, height, false);
+    const float hmAlpha = clamp(m_hitmarkerTimer / 0.18f, 0.0f, 1.0f);
+    renderer.drawCrosshair(width, height, false, hmAlpha, m_hitmarkerIsKill);
 
     // 6. Local player HUD (PV + Stamina + Damage/Heal Flash)
     if (const PlayerNetState* local = findPlayer(currSnap, localPlayerId)) {

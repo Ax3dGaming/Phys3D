@@ -17,16 +17,26 @@ void ClientPredictor::reset() {
     m_gravity.clear();
     m_jumpPads.clear();
     m_pendingJumpImpulses.clear();
+    m_destructibleProxies.clear();
+    m_kinematics.clear();
     m_pendingInputs.clear();
 
     m_gravityBasis = Quat::identity();
     m_visualErrorOffset = Vec3::zero();
+    m_simTime = 0.0f;
+    m_wasGrounded = true;
+    m_lastGroundVel = Vec3::zero();
     m_stamina = 100.0f;
     m_timeSinceStaminaUse = 999.0f;
     m_exhausted = false;
     m_alive = true;
     m_lowGravity = false;
     m_invertedGravity = false;
+    m_activeMutator = RoundMutator::None;
+    m_grappleActive = false;
+    m_grappleAnchor = Vec3::zero();
+    m_grappleCooldown = 0.0f;
+    m_prevMatchOver = false;
     m_hasSyncedOnce = false;
     m_stats = {};
 
@@ -55,11 +65,12 @@ void ClientPredictor::reset() {
         m_world.createBody(d);
     }
 
-    // Add all static map geometry for accurate wall/floor/ramp collision prediction
-    for (const MapBlock& mb : m_map.blocks) {
-        if (mb.bodyType != BodyType::Static) continue;
+    // Add all static & moving kinematic map geometry for accurate collision + platform riding prediction
+    for (std::size_t idx = 0; idx < m_map.blocks.size(); ++idx) {
+        const MapBlock& mb = m_map.blocks[idx];
+        if (mb.bodyType != BodyType::Static && mb.bodyType != BodyType::Kinematic) continue;
         RigidBodyDesc d;
-        d.type = BodyType::Static;
+        d.type = mb.bodyType;
         d.position = mb.position;
         d.orientation = eulerDegToQuat(mb.rotationDeg);
         d.material = mb.material;
@@ -72,7 +83,12 @@ void ClientPredictor::reset() {
             case ShapeType::Box:
             default:                 d.collider = Collider::makeBox(mb.halfExtents); break;
         }
-        m_world.createBody(d);
+        const BodyId bid = m_world.createBody(d);
+        if (mb.bodyType == BodyType::Static && mb.isDestructible) {
+            m_destructibleProxies.push_back({bid, idx, mb.position});
+        } else if (mb.bodyType == BodyType::Kinematic) {
+            m_kinematics.push_back({bid, mb.position, mb.kinematicVelAmp, mb.kinematicVelFreq});
+        }
     }
 
     // Add JumpPad triggers
@@ -119,7 +135,8 @@ void ClientPredictor::reset() {
     m_initialized = true;
 }
 
-bool ClientPredictor::isGrounded() const {
+bool ClientPredictor::sampleGround(Vec3& outGroundVel) const {
+    outGroundVel = Vec3::zero();
     const RigidBody* body = m_world.getBody(m_playerBodyId);
     if (!body) return false;
 
@@ -128,28 +145,52 @@ bool ClientPredictor::isGrounded() const {
     const Vec3 right = m_gravityBasis.rotate(Vec3::unitX());
     const Vec3 fwd = m_gravityBasis.rotate(Vec3::unitZ());
 
-    const float rayLen = m_cfg.halfHeight + m_cfg.radius + 0.16f;
+    const float rayLen = m_cfg.halfHeight + m_cfg.radius + 0.22f;
     const Vec3 offsets[5] = {
         Vec3::zero(), right * 0.25f, -right * 0.25f, fwd * 0.25f, -fwd * 0.25f
     };
 
+    bool grounded = false;
     RaycastHit hit;
     for (const Vec3& off : offsets) {
         if (m_world.raycast(Ray(base + off, -up, rayLen), hit, LAYER_WORLD, false, m_playerBodyId)) {
             if (dot(hit.normal, up) > 0.45f) {
-                return true;
+                grounded = true;
+                if (const RigidBody* gb = m_world.getBody(hit.bodyId); gb && gb->isKinematic()) {
+                    outGroundVel = gb->linearVelocity();
+                    return true;
+                }
             }
         }
     }
-    return false;
+    return grounded;
+}
+
+void ClientPredictor::syncKinematicsToTime(float simTime) {
+    for (const KinematicProxy& k : m_kinematics) {
+        if (RigidBody* plat = m_world.getBody(k.bodyId)) {
+            const float dx = (k.velFreq.x != 0.0f) ? (k.velAmp.x / k.velFreq.x) * std::sin(simTime * k.velFreq.x) : 0.0f;
+            const float dy = (k.velFreq.y != 0.0f) ? (k.velAmp.y / k.velFreq.y) * (1.0f - std::cos(simTime * k.velFreq.y)) : 0.0f;
+            const float dz = (k.velFreq.z != 0.0f) ? (k.velAmp.z / k.velFreq.z) * std::sin(simTime * k.velFreq.z) : 0.0f;
+            const float vx = (k.velFreq.x != 0.0f) ? std::cos(simTime * k.velFreq.x) * k.velAmp.x : 0.0f;
+            const float vy = (k.velFreq.y != 0.0f) ? std::sin(simTime * k.velFreq.y) * k.velAmp.y : 0.0f;
+            const float vz = (k.velFreq.z != 0.0f) ? std::cos(simTime * k.velFreq.z) * k.velAmp.z : 0.0f;
+            RigidBodyMotionState st;
+            st.transform = Transform(k.basePos + Vec3{dx, dy, dz}, plat->orientation());
+            st.linearVelocity = {vx, vy, vz};
+            st.angularVelocity = Vec3::zero();
+            st.isSleeping = false;
+            plat->setMotionState(st, true);
+        }
+    }
 }
 
 void ClientPredictor::simulateStep(const PlayerInputCmd& cmd, float fixedDt) {
     RigidBody* body = m_world.getBody(m_playerBodyId);
     if (!body) return;
 
-    // Predict gravity shift locally if pressed
-    if (m_alive && (cmd.buttons & BTN_GRAVITY_SHIFT)) {
+    // Predict gravity shift locally if pressed (V or Right Click)
+    if (m_alive && ((cmd.buttons & BTN_GRAVITY_SHIFT) || (cmd.buttons & BTN_RAYCAST_PUSH))) {
         const Vec3 up = m_gravityBasis.rotate(Vec3::unitY()).normalized();
         const Vec3 eye = body->position() + up * m_cfg.eyeHeightOffset;
         const Quat lookRot = (m_gravityBasis * Quat::fromAxisAngle(Vec3::unitY(), -cmd.yaw) * Quat::fromAxisAngle(Vec3::unitX(), cmd.pitch)).normalized();
@@ -194,7 +235,80 @@ void ClientPredictor::simulateStep(const PlayerInputCmd& cmd, float fixedDt) {
         return;
     }
 
-    const bool grounded = isGrounded();
+    // Advance moving kinematic platforms for this tick BEFORE player ground sampling
+    m_simTime += fixedDt;
+    for (const KinematicProxy& k : m_kinematics) {
+        if (RigidBody* plat = m_world.getBody(k.bodyId)) {
+            const float vx = (k.velFreq.x != 0.0f) ? std::cos(m_simTime * k.velFreq.x) * k.velAmp.x : 0.0f;
+            const float vy = (k.velFreq.y != 0.0f) ? std::sin(m_simTime * k.velFreq.y) * k.velAmp.y : 0.0f;
+            const float vz = (k.velFreq.z != 0.0f) ? std::cos(m_simTime * k.velFreq.z) * k.velAmp.z : 0.0f;
+            plat->setLinearVelocity({vx, vy, vz});
+        }
+    }
+
+    Vec3 groundVel = Vec3::zero();
+    const bool grounded = sampleGround(groundVel);
+    const Vec3 gN = up * dot(groundVel, up);
+    const Vec3 gT = groundVel - gN;
+    if (!grounded) {
+        m_lastGroundVel = Vec3::zero();
+    } else if (!m_wasGrounded) {
+        m_lastGroundVel = gT;
+    }
+    m_wasGrounded = grounded;
+
+    const bool grappleHeld = (cmd.buttons & BTN_GRAPPLE) != 0;
+    const bool jumpPressed = (cmd.buttons & BTN_JUMP) != 0;
+    m_grappleCooldown = std::max(0.0f, m_grappleCooldown - fixedDt);
+
+    if (grappleHeld) {
+        if (!m_grappleActive && m_grappleCooldown <= 0.0f) {
+            const Vec3 eye = body->position() + up * m_cfg.eyeHeightOffset;
+            const Quat lookRot = (m_gravityBasis * Quat::fromAxisAngle(Vec3::unitY(), -cmd.yaw) * Quat::fromAxisAngle(Vec3::unitX(), cmd.pitch)).normalized();
+            const Vec3 dir = lookRot.rotate({0.0f, 0.0f, -1.0f}).normalized();
+            const float maxRange = (m_activeMutator == RoundMutator::InfiniteGrapple) ? 70.0f : 38.0f;
+            RaycastHit hit;
+            if (m_world.raycast(Ray(eye, dir, maxRange), hit, LAYER_WORLD, false, m_playerBodyId)) {
+                m_grappleActive = true;
+                m_grappleAnchor = hit.point;
+                if (m_activeMutator != RoundMutator::InfiniteGrapple) {
+                    m_stamina = std::max(0.0f, m_stamina - 8.0f);
+                    m_timeSinceStaminaUse = 0.0f;
+                }
+            }
+        }
+        if (m_grappleActive) {
+            const Vec3 toAnchor = m_grappleAnchor - body->position();
+            const float dist = toAnchor.length();
+            if (dist < 1.35f || dist > 75.0f) {
+                m_grappleActive = false;
+                m_grappleCooldown = (m_activeMutator == RoundMutator::InfiniteGrapple) ? 0.05f : 0.25f;
+            } else {
+                const Vec3 pullDir = toAnchor / dist;
+                Vec3 vel = body->linearVelocity();
+                const float pullAccel = (m_activeMutator == RoundMutator::InfiniteGrapple) ? 46.0f : 35.0f;
+                vel += pullDir * (pullAccel * fixedDt);
+                const float radialSpeed = dot(vel, pullDir);
+                if (radialSpeed < 0.0f) {
+                    vel -= pullDir * (radialSpeed * clamp(10.0f * fixedDt, 0.0f, 1.0f));
+                }
+                const float maxSpeed = (m_activeMutator == RoundMutator::InfiniteGrapple) ? 34.0f : 27.0f;
+                if (vel.lengthSq() > maxSpeed * maxSpeed) {
+                    vel = vel.normalized() * maxSpeed;
+                }
+                body->setLinearVelocity(vel);
+                if (jumpPressed) {
+                    body->setLinearVelocity(vel + up * 7.0f + pullDir * 5.0f);
+                    m_grappleActive = false;
+                    m_grappleCooldown = (m_activeMutator == RoundMutator::InfiniteGrapple) ? 0.05f : 0.25f;
+                }
+            }
+        }
+    } else if (m_grappleActive) {
+        m_grappleActive = false;
+        m_grappleCooldown = (m_activeMutator == RoundMutator::InfiniteGrapple) ? 0.05f : 0.25f;
+    }
+
     const Quat qYaw = Quat::fromAxisAngle(Vec3::unitY(), -cmd.yaw);
     const Vec3 hFwd = (m_gravityBasis * qYaw).rotate({0.0f, 0.0f, -1.0f});
     const Vec3 hRight = (m_gravityBasis * qYaw).rotate({1.0f, 0.0f, 0.0f});
@@ -213,18 +327,31 @@ void ClientPredictor::simulateStep(const PlayerInputCmd& cmd, float fixedDt) {
     }
 
     const float speed = sprinting ? m_cfg.sprintSpeed : m_cfg.walkSpeed;
-    const float accelRate = grounded ? m_cfg.groundAccel : m_cfg.airAccel;
+    const float accelRate = m_grappleActive ? 2.2f : (grounded ? m_cfg.groundAccel : m_cfg.airAccel);
 
     Vec3 vel = body->linearVelocity();
     Vec3 vN = up * dot(vel, up);
     Vec3 vT = vel - vN;
-    vT += (moveDir * speed - vT) * clamp(accelRate * fixedDt, 0.0f, 1.0f);
+    if (grounded) {
+        Vec3 relVT = vT - m_lastGroundVel;
+        if (!m_grappleActive || isMoving) {
+            relVT += (moveDir * speed - relVT) * clamp(accelRate * fixedDt, 0.0f, 1.0f);
+        }
+        vT = relVT + gT;
+        m_lastGroundVel = gT;
+        if (!m_grappleActive && dot(gN, up) < -0.05f && dot(vN - gN, up) > 0.0f && dot(vN - gN, up) < 2.5f) {
+            vN = gN;
+        }
+    } else {
+        vT += (moveDir * speed - vT) * clamp(accelRate * fixedDt, 0.0f, 1.0f);
+    }
 
-    if ((cmd.buttons & BTN_JUMP) && grounded && m_stamina >= 18.0f) {
+    if (jumpPressed && !m_grappleActive && grounded && m_stamina >= 18.0f) {
         m_stamina = std::max(0.0f, m_stamina - 18.0f);
         m_timeSinceStaminaUse = 0.0f;
         if (m_stamina <= 0.0f) m_exhausted = true;
-        vN = up * (m_lowGravity ? m_cfg.lowGravityJumpSpeed : m_cfg.jumpSpeed);
+        vN = gN + up * (m_lowGravity ? m_cfg.lowGravityJumpSpeed : m_cfg.jumpSpeed);
+        m_lastGroundVel = Vec3::zero();
     }
 
     body->setLinearVelocity(vT + vN);
@@ -256,11 +383,49 @@ void ClientPredictor::predictTick(const PlayerInputCmd& cmd, float fixedDt) {
 void ClientPredictor::syncGravityFromSnapshot(const WorldSnapshot& snap) {
     m_lowGravity = snap.lowGravity;
     m_invertedGravity = snap.invertedGravity;
+    m_activeMutator = snap.activeMutator;
+
+    // On new round restart, rebuild any destructible proxies that were destroyed in the previous round
+    if (m_prevMatchOver && !snap.matchOver) {
+        for (auto& px : m_destructibleProxies) {
+            if (px.bodyId == INVALID_BODY_ID && px.mapBlockIndex < m_map.blocks.size()) {
+                const MapBlock& mb = m_map.blocks[px.mapBlockIndex];
+                RigidBodyDesc d;
+                d.type = BodyType::Static;
+                d.position = mb.position;
+                d.orientation = eulerDegToQuat(mb.rotationDeg);
+                d.material = mb.material;
+                d.filter = {LAYER_WORLD, LAYER_ALL};
+                d.collider = (mb.shape == ShapeType::Sphere) ? Collider::makeSphere(mb.radius)
+                           : (mb.shape == ShapeType::Capsule) ? Collider::makeCapsule(mb.radius, mb.halfHeight)
+                           : Collider::makeBox(mb.halfExtents);
+                px.bodyId = m_world.createBody(d);
+            }
+        }
+    }
+    m_prevMatchOver = snap.matchOver;
+
+    // Remove locally predicted destructible proxies if they have been destroyed on the server
+    for (auto& px : m_destructibleProxies) {
+        if (px.bodyId == INVALID_BODY_ID) continue;
+        bool stillExists = false;
+        for (const auto& b : snap.bodies) {
+            if ((b.transform.position - px.position).lengthSq() < 0.05f) {
+                stillExists = true;
+                break;
+            }
+        }
+        if (!stillExists) {
+            m_world.destroyBody(px.bodyId);
+            px.bodyId = INVALID_BODY_ID;
+        }
+    }
 
     const Vec3 base = (m_map.defaultGravity.lengthSq() > EPSILON)
         ? m_map.defaultGravity
         : Vec3{0.0f, -9.81f, 0.0f};
-    const float scale = m_lowGravity ? 0.30f : 1.0f;
+    const float scale = (m_activeMutator == RoundMutator::MoonGravity) ? 0.22f
+                      : (m_lowGravity ? 0.30f : 1.0f);
     const float sign = m_invertedGravity ? -1.0f : 1.0f;
     m_gravity.setDefaultGravity(base * (scale * sign), &m_world);
 
@@ -304,6 +469,8 @@ void ClientPredictor::reconcile(const WorldSnapshot& serverSnap, PlayerId localP
     if (!body) return;
 
     syncGravityFromSnapshot(serverSnap);
+    m_simTime = serverSnap.simTime;
+    syncKinematicsToTime(m_simTime);
 
     // Drop inputs already processed by the server
     while (!m_pendingInputs.empty() && m_pendingInputs.front().tick <= srv->lastInputTick) {
@@ -320,6 +487,8 @@ void ClientPredictor::reconcile(const WorldSnapshot& serverSnap, PlayerId localP
     m_stamina = srv->stamina;
     m_exhausted = srv->exhausted;
     m_alive = srv->alive;
+    m_grappleActive = srv->grappleActive;
+    m_grappleAnchor = srv->grappleAnchor;
 
     // Match server personal gravity direction if outside zones
     const Vec3 srvUp = m_gravityBasis.rotate(Vec3::unitY()).normalized();

@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <phys3d/phys3d.hpp>
+#include <random>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -31,7 +32,39 @@ enum InputButtons : std::uint16_t {
     BTN_GRAVITY_RESET  = 1u << 6,
     BTN_GRAVITY_VORTEX = 1u << 7,
     BTN_INVERT_GLOBAL  = 1u << 8,
-    BTN_TOGGLE_LOW_G   = 1u << 9
+    BTN_TOGGLE_LOW_G   = 1u << 9,
+    BTN_GRAPPLE        = 1u << 10
+};
+
+enum class WeaponType : std::uint8_t {
+    PulseRifle       = 0, // Fast hitscan laser (or bouncy plasma under BouncyBullets mutator!)
+    RocketLauncher   = 1, // Explosive physics rocket + recoil/rocket jumping
+    GravityDisruptor = 2  // Flips enemy gravity on hit, or spawns 3s Gravity Well Singularity!
+};
+
+enum class GameModeType : std::uint8_t {
+    Deathmatch = 0, // Classic FFA frags
+    Oddball    = 1  // Gravitational Hot Potato (hold unstable gravity orb to score!)
+};
+
+enum class RoundMutator : std::uint8_t {
+    None            = 0,
+    MoonGravity     = 1,
+    PeriodicInvert  = 2,
+    BouncyBullets   = 3,
+    Recoil3x        = 4,
+    InfiniteGrapple = 5
+};
+
+[[nodiscard]] const char* mutatorDisplayName(RoundMutator m) noexcept;
+[[nodiscard]] const char* gameModeDisplayName(GameModeType m) noexcept;
+
+struct MatchSettings {
+    GameModeType gameMode{GameModeType::Deathmatch};
+    int scoreLimit{10}; // Frags for Deathmatch, or seconds held (e.g. 45) for Oddball
+    bool randomMutators{true};
+    RoundMutator initialMutator{RoundMutator::None};
+    int botCount{0};
 };
 
 struct PlayerInputCmd {
@@ -41,11 +74,13 @@ struct PlayerInputCmd {
     float yaw{0.0f};
     float pitch{0.0f};
     std::uint16_t buttons{0};
+    WeaponType weapon{WeaponType::PulseRifle};
 };
 
 struct PlayerNetState {
     PlayerId id{INVALID_PLAYER_ID};
     std::string name;
+    bool isBot{false};
     std::uint32_t lastInputTick{0};
     phys3d::Vec3 position{0.0f, 1.8f, 0.0f};
     phys3d::Vec3 velocity{0.0f, 0.0f, 0.0f};
@@ -60,7 +95,11 @@ struct PlayerNetState {
     float healFlash{0.0f};
     bool alive{true};
     bool exhausted{false};
-    int kills{0};
+    bool grappleActive{false};
+    phys3d::Vec3 grappleAnchor{0.0f, 0.0f, 0.0f};
+    WeaponType weapon{WeaponType::PulseRifle};
+    float weaponCooldownRatio{0.0f};
+    int kills{0}; // Frags in Deathmatch, or Oddball points in Oddball mode
     int deaths{0};
     MapColor color{0.2f, 0.6f, 0.95f, 1.0f};
 };
@@ -90,8 +129,10 @@ struct GravityZoneNetState {
 };
 
 enum class SimEventType : std::uint8_t {
-    Laser = 0,
-    Explosion = 1
+    Laser      = 0,
+    Explosion  = 1,
+    HitConfirm = 2,
+    KillFeed   = 3
 };
 
 struct SimEvent {
@@ -100,6 +141,9 @@ struct SimEvent {
     phys3d::Vec3 end{0.0f, 0.0f, 0.0f};
     float radius{0.0f};
     MapColor color{1.0f, 0.92f, 0.2f, 1.0f};
+    PlayerId actorId{INVALID_PLAYER_ID};
+    bool flag{false};
+    std::string text;
 };
 
 struct WorldSnapshot {
@@ -107,6 +151,22 @@ struct WorldSnapshot {
     float simTime{0.0f};
     bool lowGravity{false};
     bool invertedGravity{false};
+    float globalGravityCooldown{0.0f};
+
+    GameModeType gameMode{GameModeType::Deathmatch};
+    RoundMutator activeMutator{RoundMutator::None};
+    float mutatorCountdown{0.0f};
+
+    PlayerId oddballCarrierId{INVALID_PLAYER_ID};
+    bool oddballHeavyPhase{false};
+
+    int fragLimit{10};
+    bool matchOver{false};
+    bool slowMoActive{false};
+    PlayerId winnerId{INVALID_PLAYER_ID};
+    std::string winnerName;
+    float matchRestartTimer{0.0f};
+
     std::vector<PlayerNetState> players;
     std::vector<DynamicBodyNetState> bodies;
     std::vector<GravityZoneNetState> gravityZones;
@@ -116,13 +176,24 @@ struct WorldSnapshot {
 class GameSimulation {
 public:
     static constexpr float FIXED_DT = 1.0f / 60.0f;
+    static constexpr float GLOBAL_GRAVITY_COOLDOWN = 8.0f;
+
+    void setMatchSettings(const MatchSettings& settings);
+    [[nodiscard]] const MatchSettings& matchSettings() const noexcept { return m_settings; }
 
     void loadMap(const MapData& map);
     void reset();
+    void setFragLimit(int limit) noexcept { m_settings.scoreLimit = limit > 0 ? limit : 10; }
+    [[nodiscard]] int fragLimit() const noexcept { return m_settings.scoreLimit; }
 
-    PlayerId addPlayer(const std::string& name);
+    PlayerId addPlayer(const std::string& name, bool isBot = false);
     bool removePlayer(PlayerId id);
+    PlayerId addBot();
+    bool removeOneBot();
+    [[nodiscard]] int botCount() const noexcept;
+
     void submitInput(PlayerId id, const PlayerInputCmd& cmd);
+    void spawnSandboxProp(PlayerId requester, phys3d::ShapeType shape);
 
     void stepTick(float fixedDt = FIXED_DT);
 
@@ -139,6 +210,7 @@ private:
     struct PlayerRecord {
         PlayerId id{INVALID_PLAYER_ID};
         std::string name;
+        bool isBot{false};
         phys3d::BodyId bodyId{phys3d::INVALID_BODY_ID};
         Vitals vitals{};
         phys3d::Quat gravityBasis{phys3d::Quat::identity()};
@@ -147,11 +219,27 @@ private:
         MapColor color{0.2f, 0.6f, 0.95f, 1.0f};
         int kills{0};
         int deaths{0};
+        float oddballScoreAccum{0.0f};
 
         bool wasGrounded{true};
+        phys3d::Vec3 lastGroundVel{0.0f, 0.0f, 0.0f};
         float peakFallSpeed{0.0f};
+        WeaponType weapon{WeaponType::PulseRifle};
         float shootCooldown{0.0f};
+        float shootCooldownMax{0.22f};
         float pushCooldown{0.0f};
+
+        // Grappling Hook state
+        bool grappleActive{false};
+        phys3d::Vec3 grappleAnchor{0.0f, 0.0f, 0.0f};
+        phys3d::BodyId grappleTargetBody{phys3d::INVALID_BODY_ID};
+        phys3d::Vec3 grappleLocalOffset{0.0f, 0.0f, 0.0f};
+        float grappleCooldown{0.0f};
+
+        // Bot AI state
+        float botDecisionTimer{0.0f};
+        float botStrafeDir{1.0f};
+
         std::uint32_t lastProcessedInputTick{0};
         PlayerInputCmd latestInput{};
         std::uint16_t latchedButtons{0};
@@ -160,6 +248,7 @@ private:
         std::unordered_set<phys3d::BodyId> activeHeals;
         float pendingImpactDamage{0.0f};
         PlayerId lastAttacker{INVALID_PLAYER_ID};
+        std::string lastDamageCause;
     };
 
     struct DynamicRecord {
@@ -169,9 +258,18 @@ private:
         phys3d::Vec3 halfExtents{0.5f, 0.5f, 0.5f};
         float radius{0.5f};
         float halfHeight{0.5f};
+        MapColor baseColor{0.8f, 0.8f, 0.8f, 1.0f};
         MapColor color{0.8f, 0.8f, 0.8f, 1.0f};
         bool isProjectile{false};
+        bool isExplosiveRocket{false};
+        bool isBouncyBullet{false};
+        bool isExplosiveBarrel{false};
+        bool isDestructible{false};
+        bool isOddball{false};
+        float hp{55.0f};
+        float maxHp{55.0f};
         PlayerId ownerId{INVALID_PLAYER_ID};
+        PlayerId lastManipulator{INVALID_PLAYER_ID};
         float lifetime{-1.0f};
     };
 
@@ -192,23 +290,48 @@ private:
         phys3d::Vec3 impulse{0.0f, 14.5f, 0.0f};
     };
 
+    struct PendingDetonation {
+        phys3d::BodyId bodyId{phys3d::INVALID_BODY_ID};
+        phys3d::Vec3 position{0.0f, 0.0f, 0.0f};
+        PlayerId ownerId{INVALID_PLAYER_ID};
+        float radius{5.5f};
+        float maxDmg{55.0f};
+        const char* cause{"Rocket"};
+    };
+
     void setupCallbacks();
     void updateGlobalGravity();
+    void pickRoundMutator(bool isNewRound);
+    void spawnOddballOrb(const phys3d::Vec3& pos, const phys3d::Vec3& vel = phys3d::Vec3::zero());
+    void dropOddballFrom(PlayerRecord& carrier);
+    void updateOddball(float simDt);
+    void updateBotAI(PlayerRecord& bot, float dt);
     void respawnPlayer(PlayerRecord& p);
-    bool isPlayerGrounded(const PlayerRecord& p) const;
+    bool samplePlayerGround(const PlayerRecord& p, phys3d::Vec3& outGroundVel) const;
     phys3d::Vec3 playerEyePos(const PlayerRecord& p) const;
     phys3d::Vec3 playerAimDir(const PlayerRecord& p) const;
-    void damagePlayer(PlayerRecord& victim, float amount, PlayerId attacker, bool bypassCooldown);
-    void spawnProjectile(PlayerRecord& shooter);
-    void fireRaycastLaser(PlayerRecord& shooter);
+    void applyRecoil(PlayerRecord& shooter, float baseImpulse);
+    void updateGrapple(PlayerRecord& p, phys3d::RigidBody& body, bool grappleHeld, bool jumpPressed, float simDt);
+    void damageObject(phys3d::BodyId bodyId, float amount, PlayerId attacker);
+    void damagePlayer(PlayerRecord& victim, float amount, PlayerId attacker, const char* cause, bool bypassCooldown);
+    void triggerVictory(PlayerId winnerId, const std::string& winnerName);
+    void fireActiveWeapon(PlayerRecord& shooter);
+    void firePulseRifle(PlayerRecord& shooter);
+    void fireBouncyBullet(PlayerRecord& shooter);
+    void fireRocketLauncher(PlayerRecord& shooter);
+    void fireGravityDisruptor(PlayerRecord& shooter);
+    void detonateAt(const phys3d::Vec3& center, float radius, float maxDmg, PlayerId attacker, const char* cause);
     void triggerExplosion(PlayerRecord& shooter);
     void doGravityShift(PlayerRecord& shooter);
-    void spawnVortex(PlayerRecord& shooter);
+    void spawnGravityWell(const phys3d::Vec3& center, float duration = 3.0f);
+    void startNewRound();
 
     MapData m_map{MapSerializer::createGravityCubeArena()};
+    MatchSettings m_settings{};
     phys3d::PhysicsWorld m_world;
     GravitySystem m_gravity;
     PlayerConfig m_playerCfg{};
+    std::mt19937 m_rng{42u};
 
     PlayerId m_nextPlayerId{1};
     NetEntityId m_nextNetId{1};
@@ -216,6 +339,24 @@ private:
     float m_simTime{0.0f};
     bool m_lowGravity{false};
     bool m_invertedGravity{false};
+    float m_globalGravityCooldown{0.0f};
+    PlayerId m_lastGravityChanger{INVALID_PLAYER_ID};
+
+    RoundMutator m_activeMutator{RoundMutator::None};
+    float m_mutatorCountdown{15.0f};
+
+    // Oddball (Patate Chaude) state
+    phys3d::BodyId m_oddballBodyId{phys3d::INVALID_BODY_ID};
+    PlayerId m_oddballCarrierId{INVALID_PLAYER_ID};
+    float m_oddballPhaseTimer{0.0f};
+    bool m_oddballHeavyPhase{false};
+
+    // Match & 3s Final Kill Slow-Mo state
+    bool m_matchOver{false};
+    float m_slowMoTimer{0.0f};
+    PlayerId m_winnerId{INVALID_PLAYER_ID};
+    std::string m_winnerName;
+    float m_matchRestartTimer{0.0f};
     std::size_t m_spawnCursor{0};
 
     std::unordered_map<PlayerId, PlayerRecord> m_players;
@@ -227,9 +368,9 @@ private:
     std::unordered_map<std::uint32_t, MapColor> m_gravityZoneColors;
 
     std::vector<PendingJump> m_pendingJumps;
+    std::vector<PendingDetonation> m_pendingDetonations;
     std::vector<SimEvent> m_events;
     mutable PlayerNetState m_scratchPlayerState;
 };
 
 } // namespace game
-

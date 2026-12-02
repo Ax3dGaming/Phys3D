@@ -37,6 +37,15 @@ void ArenaScene::setupCallbacks() {
     cb.onCollisionEnter = [this](const CollisionEvent& ev) {
         ++m_totalCollisions;
 
+        auto checkRocket = [&](BodyId maybeRocket, BodyId other) {
+            if (!m_rockets.count(maybeRocket) || other == m_player.bodyId()) return;
+            if (const RigidBody* rb = m_world.getBody(maybeRocket)) {
+                m_pendingDetonations.push_back({maybeRocket, rb->position()});
+            }
+        };
+        checkRocket(ev.bodyA, ev.bodyB);
+        checkRocket(ev.bodyB, ev.bodyA);
+
         const BodyId pid = m_player.bodyId();
         if (ev.bodyA == pid || ev.bodyB == pid) {
             const BodyId otherId = (ev.bodyA == pid) ? ev.bodyB : ev.bodyA;
@@ -120,9 +129,13 @@ void ArenaScene::reset(Camera& camera) {
     m_targetIds.clear();
     m_scoredTargets.clear();
     m_projectiles.clear();
+    m_rockets.clear();
+    m_pendingDetonations.clear();
     m_lasers.clear();
     m_explosions.clear();
     m_pendingJumpLaunches.clear();
+    m_shootCooldown = 0.0f;
+    m_hitmarkerTimer = 0.0f;
     m_pendingImpactDamage = 0.0f;
     m_accumulator = 0.0f;
     m_renderAlpha = 0.0f;
@@ -237,6 +250,120 @@ void ArenaScene::reset(Camera& camera) {
               << m_world.bodyCount() << " corps, "
               << m_gravity.zones().size() << " zones gravite, "
               << m_targetIds.size() << " cibles).\n";
+}
+
+void ArenaScene::fireActiveWeapon(const Vec3& origin, const Vec3& dir) {
+    if (m_shootCooldown > 0.0f) return;
+    switch (m_activeWeapon) {
+        case WeaponType::PulseRifle:       firePulseRifle(origin, dir); break;
+        case WeaponType::RocketLauncher:   fireRocketLauncher(origin, dir); break;
+        case WeaponType::GravityDisruptor: fireGravityDisruptor(origin, dir); break;
+    }
+}
+
+void ArenaScene::firePulseRifle(const Vec3& origin, const Vec3& dir) {
+    m_shootCooldown = 0.22f;
+    m_shootCooldownMax = 0.22f;
+
+    RaycastHit hit;
+    const Ray ray(origin, dir, 85.0f);
+    if (m_world.raycast(ray, hit, LAYER_WORLD | LAYER_DYNAMIC, false, m_player.bodyId())) {
+        m_lasers.push_back({origin - m_player.upVector() * 0.12f, hit.point, {0.25f, 0.92f, 1.0f, 1.0f}, 0.22f});
+        if (RigidBody* body = m_world.getBody(hit.bodyId)) {
+            if (body->isDynamic()) {
+                body->wakeUp();
+                body->applyImpulseAtPoint(dir * 22.0f + m_player.upVector() * 3.5f, hit.point);
+                m_hitmarkerTimer = 0.16f;
+            }
+        }
+    } else {
+        m_lasers.push_back({origin - m_player.upVector() * 0.12f, ray.pointAt(55.0f), {0.25f, 0.92f, 1.0f, 1.0f}, 0.18f});
+    }
+}
+
+void ArenaScene::fireRocketLauncher(const Vec3& origin, const Vec3& dir) {
+    m_shootCooldown = 0.70f;
+    m_shootCooldownMax = 0.70f;
+
+    RigidBodyDesc b;
+    b.type = BodyType::Dynamic;
+    b.position = origin + dir * 1.4f;
+    b.linearVelocity = dir * 28.0f;
+    b.collider = Collider::makeSphere(0.28f);
+    b.mass = 2.0f;
+    b.gravityScale = 0.25f;
+    b.linearDamping = 0.0f;
+    b.material = Material{0.1f, 0.2f, 0.1f};
+    b.filter = {LAYER_DYNAMIC, LAYER_ALL};
+
+    const BodyId id = addBody(b, {1.0f, 0.45f, 0.12f, 1.0f});
+    m_projectiles.push_back(id);
+    m_rockets.insert(id);
+
+    if (m_projectiles.size() > 35) {
+        const BodyId oldId = m_projectiles.front();
+        m_projectiles.erase(m_projectiles.begin());
+        m_rockets.erase(oldId);
+        m_world.destroyBody(oldId);
+        m_visuals.erase(oldId);
+    }
+}
+
+void ArenaScene::fireGravityDisruptor(const Vec3& origin, const Vec3& dir) {
+    m_shootCooldown = 0.80f;
+    m_shootCooldownMax = 0.80f;
+
+    RaycastHit hit;
+    const Ray ray(origin, dir, 75.0f);
+    if (m_world.raycast(ray, hit, LAYER_WORLD | LAYER_DYNAMIC, false, m_player.bodyId())) {
+        m_lasers.push_back({origin - m_player.upVector() * 0.12f, hit.point, {0.78f, 0.25f, 1.0f, 1.0f}, 0.30f});
+        if (RigidBody* body = m_world.getBody(hit.bodyId); body && body->isDynamic()) {
+            // Flip that object's gravity upside down!
+            const Vec3 curG = m_gravity.computeGravityFor(hit.bodyId, body->position());
+            const Vec3 flippedG = (curG.lengthSq() > 0.25f) ? (-curG) : Vec3{0.0f, 9.81f, 0.0f};
+            m_gravity.setPersonalGravity(hit.bodyId, flippedG, &m_world);
+            body->wakeUp();
+            body->applyImpulse(flippedG.normalized() * 12.0f);
+            m_hitmarkerTimer = 0.20f;
+        } else {
+            // Spawn a 5s Gravity Vortex right where the beam hit!
+            GravityZone vortex;
+            vortex.isSphere = true;
+            vortex.transform = Transform(hit.point + hit.normal * 2.0f);
+            vortex.radius = 6.2f;
+            vortex.mode = GravityZoneMode::Radial;
+            vortex.radialStrength = 20.0f;
+            vortex.priority = 25;
+            vortex.lifetime = 5.0f;
+            vortex.maxLifetime = 5.0f;
+            const std::uint32_t zid = m_gravity.addZone(vortex, &m_world);
+            m_gravityZoneColors[zid] = {0.32f, 0.72f, 1.0f, 0.18f};
+        }
+    } else {
+        m_lasers.push_back({origin - m_player.upVector() * 0.12f, ray.pointAt(50.0f), {0.78f, 0.25f, 1.0f, 1.0f}, 0.22f});
+    }
+}
+
+void ArenaScene::detonateAt(const Vec3& center, float radius) {
+    std::vector<BodyId> affected;
+    m_world.overlapSphere(center, radius, affected, LAYER_DYNAMIC | LAYER_PLAYER, false);
+
+    for (BodyId id : affected) {
+        if (RigidBody* body = m_world.getBody(id)) {
+            if (!body->isDynamic()) continue;
+            Vec3 diff = body->position() - center;
+            float dist = diff.length();
+            Vec3 pushDir = (dist > 0.05f) ? (diff / dist) : m_player.upVector();
+            float falloff = clamp(1.0f - dist / radius, 0.18f, 1.0f);
+            body->wakeUp();
+            if (id == m_player.bodyId()) {
+                body->applyImpulse((pushDir + m_player.upVector() * 0.4f).normalized() * (650.0f * falloff));
+            } else {
+                body->applyImpulse((pushDir + m_player.upVector() * 0.55f).normalized() * (28.0f * falloff));
+            }
+        }
+    }
+    m_explosions.push_back({center, radius, 0.35f});
 }
 
 void ArenaScene::shootBall(const Vec3& origin, const Vec3& dir) {
@@ -411,6 +538,9 @@ void ArenaScene::processJumpLaunches() {
 }
 
 void ArenaScene::updateEffects(float dt) {
+    m_shootCooldown = std::max(0.0f, m_shootCooldown - dt);
+    m_hitmarkerTimer = std::max(0.0f, m_hitmarkerTimer - dt);
+
     for (auto it = m_lasers.begin(); it != m_lasers.end(); ) {
         it->timeLeft -= dt;
         if (it->timeLeft <= 0.0f) it = m_lasers.erase(it);
@@ -487,13 +617,12 @@ void ArenaScene::stepFixed(Camera& camera, const FrameInput& input, float fixedD
         const Vec3 eye = m_player.eyePosition(m_world);
         const Vec3 dir = camera.forward();
 
-        if (input.shootPressed)         shootBall(eye, dir);
-        if (input.raycastPushPressed)   raycastPush(eye, dir);
+        if (input.shootPressed || input.shootHeld) fireActiveWeapon(eye, dir);
+        if (input.raycastPushPressed || input.gravityShiftPressed) gravityShift(eye, dir);
         if (input.spawnBoxPressed)      spawnShape(ShapeType::Box, eye, dir);
         if (input.spawnSpherePressed)   spawnShape(ShapeType::Sphere, eye, dir);
         if (input.spawnCapsulePressed)  spawnShape(ShapeType::Capsule, eye, dir);
         if (input.explodePressed)       triggerExplosion(eye, dir);
-        if (input.gravityShiftPressed)  gravityShift(eye, dir);
         if (input.gravityResetPressed)  m_gravity.clearPersonalGravity(m_player.bodyId(), &m_world);
         if (input.gravityVortexPressed) spawnGravityVortex(eye, dir);
     }
@@ -502,6 +631,21 @@ void ArenaScene::stepFixed(Camera& camera, const FrameInput& input, float fixedD
     ++m_tickCount;
     updateKinematicPlatforms();
     m_world.fixedStep(fixedDt);
+
+    if (!m_pendingDetonations.empty()) {
+        std::unordered_set<BodyId> done;
+        for (const auto& det : m_pendingDetonations) {
+            if (!done.insert(det.rocketBodyId).second) continue;
+            if (m_rockets.erase(det.rocketBodyId) > 0) {
+                m_projectiles.erase(std::remove(m_projectiles.begin(), m_projectiles.end(), det.rocketBodyId), m_projectiles.end());
+                m_visuals.erase(det.rocketBodyId);
+                m_world.destroyBody(det.rocketBodyId);
+                detonateAt(det.position, 5.5f);
+            }
+        }
+        m_pendingDetonations.clear();
+    }
+
     processJumpLaunches();
 
     if (m_pendingImpactDamage > 0.0f) {
@@ -537,6 +681,16 @@ void ArenaScene::stepFixed(Camera& camera, const FrameInput& input, float fixedD
 void ArenaScene::update(const FrameInput& input, Camera& camera, float frameDt) {
     if (m_player.vitals().isAlive() && (input.mouseDeltaX != 0 || input.mouseDeltaY != 0)) {
         camera.applyMouseDelta(input.mouseDeltaX, input.mouseDeltaY);
+    }
+
+    // Weapon switching via 1/2/3 or mouse wheel in Solo mode too!
+    if (input.weaponSelect >= 1 && input.weaponSelect <= 3) {
+        m_activeWeapon = static_cast<WeaponType>(input.weaponSelect - 1);
+    }
+    if (input.weaponWheelDelta != 0) {
+        int w = static_cast<int>(m_activeWeapon);
+        w = (w + (input.weaponWheelDelta > 0 ? 2 : 1)) % 3;
+        m_activeWeapon = static_cast<WeaponType>(w);
     }
 
     latchActions(input);
@@ -718,7 +872,7 @@ void ArenaScene::render(Renderer& renderer, const Camera& camera, int width, int
 
     renderer.setWireframe(false);
     renderer.drawDebugLines(lines);
-    renderer.drawCrosshair(width, height, aimingAtDynamic);
+    renderer.drawCrosshair(width, height, aimingAtDynamic, clamp(m_hitmarkerTimer / 0.16f, 0.0f, 1.0f), false);
 
     const Vitals& v = m_player.vitals();
     HudState hud;
@@ -749,6 +903,8 @@ SceneStats ArenaScene::stats() const {
     s.maxStamina = m_player.vitals().maxStamina();
     s.alive = m_player.vitals().isAlive();
     s.exhausted = m_player.vitals().isExhausted();
+    s.activeWeapon = m_activeWeapon;
+    s.weaponCooldownRatio = (m_shootCooldownMax > EPSILON) ? clamp(m_shootCooldown / m_shootCooldownMax, 0.0f, 1.0f) : 0.0f;
     s.playerUp = m_player.upVector();
 
     m_world.forEachBody([&](const RigidBody& body) {

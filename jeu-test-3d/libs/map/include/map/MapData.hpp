@@ -45,6 +45,9 @@ struct MapBlock {
     phys3d::Material material{0.25f, 0.65f, 0.45f};
     MapColor color{0.75f, 0.78f, 0.82f, 1.0f};
     bool isTarget{false};
+    bool isExplosive{false};
+    bool isDestructible{false};
+    float blockHealth{55.0f};
 
     // Optional sinusoidal velocity for Kinematic moving platforms
     phys3d::Vec3 kinematicVelAmp{0.0f, 0.0f, 0.0f};
@@ -114,6 +117,7 @@ public:
     static MapData createEmptyArena(const std::string& name = "Nouvelle Arene");
     static MapData createSandboxArena();
     static MapData createGravityCubeArena();
+    static MapData createTitanArena();
 };
 
 } // namespace game

@@ -502,7 +502,7 @@ void Renderer::drawDebugLines(const std::vector<DebugLine>& lines, bool alwaysOn
     }
 }
 
-void Renderer::drawCrosshair(int width, int height, bool hitHighlight) {
+void Renderer::drawCrosshair(int width, int height, bool hitHighlight, float hitmarkerAlpha, bool isKillHitmarker) {
     if (width <= 0 || height <= 0) return;
 
     const float aspect = static_cast<float>(width) / static_cast<float>(height);
@@ -515,17 +515,34 @@ void Renderer::drawCrosshair(int width, int height, bool hitHighlight) {
         ? Color4{1.0f, 0.35f, 0.2f, 0.95f}
         : Color4{1.0f, 1.0f, 1.0f, 0.85f};
 
-    const float verts[] = {
-        -sizeX, 0.0f, 0.0f, col.r, col.g, col.b, col.a,
-        -gapX,  0.0f, 0.0f, col.r, col.g, col.b, col.a,
-         gapX,  0.0f, 0.0f, col.r, col.g, col.b, col.a,
-         sizeX, 0.0f, 0.0f, col.r, col.g, col.b, col.a,
-
-        0.0f, -sizeY, 0.0f, col.r, col.g, col.b, col.a,
-        0.0f, -gapY,  0.0f, col.r, col.g, col.b, col.a,
-        0.0f,  gapY,  0.0f, col.r, col.g, col.b, col.a,
-        0.0f,  sizeY, 0.0f, col.r, col.g, col.b, col.a,
+    std::vector<float> verts;
+    verts.reserve(16 * 7);
+    auto pushLine = [&](float x0, float y0, float x1, float y1, const Color4& c) {
+        verts.push_back(x0); verts.push_back(y0); verts.push_back(0.0f);
+        verts.push_back(c.r); verts.push_back(c.g); verts.push_back(c.b); verts.push_back(c.a);
+        verts.push_back(x1); verts.push_back(y1); verts.push_back(0.0f);
+        verts.push_back(c.r); verts.push_back(c.g); verts.push_back(c.b); verts.push_back(c.a);
     };
+
+    pushLine(-sizeX, 0.0f, -gapX, 0.0f, col);
+    pushLine( gapX,  0.0f,  sizeX, 0.0f, col);
+    pushLine(0.0f, -sizeY, 0.0f, -gapY, col);
+    pushLine(0.0f,  gapY,  0.0f,  sizeY, col);
+
+    // Diagonal X Hitmarker on confirmed hit / kill!
+    if (hitmarkerAlpha > 0.01f) {
+        const float hmInY = 0.010f;
+        const float hmOutY = 0.028f * (isKillHitmarker ? 1.25f : 1.0f);
+        const float hmInX = hmInY / aspect;
+        const float hmOutX = hmOutY / aspect;
+        const Color4 hmCol = isKillHitmarker
+            ? Color4{1.0f, 0.22f, 0.18f, hitmarkerAlpha}
+            : Color4{1.0f, 0.96f, 0.88f, hitmarkerAlpha};
+        pushLine(-hmOutX, -hmOutY, -hmInX, -hmInY, hmCol);
+        pushLine( hmInX,   hmInY,   hmOutX,  hmOutY, hmCol);
+        pushLine(-hmOutX,  hmOutY, -hmInX,  hmInY, hmCol);
+        pushLine( hmInX,  -hmInY,   hmOutX, -hmOutY, hmCol);
+    }
 
     const bool wasWire = m_wireframe;
     if (wasWire) glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
@@ -537,9 +554,9 @@ void Renderer::drawCrosshair(int width, int height, bool hitHighlight) {
 
     glBindVertexArray(m_lineVao);
     glBindBuffer(GL_ARRAY_BUFFER, m_lineVbo);
-    glBufferData(GL_ARRAY_BUFFER, sizeof(verts), verts, GL_DYNAMIC_DRAW);
-    glLineWidth(2.0f);
-    glDrawArrays(GL_LINES, 0, 8);
+    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(verts.size() * sizeof(float)), verts.data(), GL_DYNAMIC_DRAW);
+    glLineWidth(2.5f);
+    glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(verts.size() / 7));
     glBindVertexArray(0);
 
     glEnable(GL_DEPTH_TEST);

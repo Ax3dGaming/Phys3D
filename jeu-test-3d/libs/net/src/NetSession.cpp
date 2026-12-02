@@ -38,7 +38,8 @@ bool NetServer::start(
     const std::string& serverName,
     const MapData& map,
     int maxPlayers,
-    bool enableLanDiscovery
+    bool enableLanDiscovery,
+    const MatchSettings& settings
 ) {
     stop();
     if (!EnetRuntime::acquire()) {
@@ -64,7 +65,11 @@ bool NetServer::start(
     m_accumulator = 0.0f;
     m_ticksSinceSnapshot = 0;
 
+    m_sim.setMatchSettings(settings);
     m_sim.loadMap(map);
+    for (int i = 0; i < settings.botCount; ++i) {
+        m_sim.addBot();
+    }
     m_cachedMapJson = MapSerializer::toJsonString(map, -1);
     m_latestSnapshot = m_sim.buildSnapshot();
 
@@ -72,7 +77,9 @@ bool NetServer::start(
         m_broadcaster.start(DEFAULT_DISCOVERY_PORT);
     }
 
-    std::cout << "[NetServer] Demarre sur UDP :" << port << " | Map='" << map.name << "'\n";
+    std::cout << "[NetServer] Demarre sur UDP :" << port << " | Map='" << map.name
+              << "' | Mode=" << gameModeDisplayName(settings.gameMode)
+              << " | Bots=" << settings.botCount << "\n";
     return true;
 }
 
@@ -101,6 +108,20 @@ void NetServer::submitLocalInput(const PlayerInputCmd& cmd) {
     if (m_localPlayerId != INVALID_PLAYER_ID) {
         m_sim.submitInput(m_localPlayerId, cmd);
     }
+}
+
+PlayerId NetServer::addBot() {
+    PlayerId id = m_sim.addBot();
+    m_latestSnapshot = m_sim.buildSnapshot();
+    return id;
+}
+
+bool NetServer::removeOneBot() {
+    bool removed = m_sim.removeOneBot();
+    if (removed) {
+        m_latestSnapshot = m_sim.buildSnapshot();
+    }
+    return removed;
 }
 
 void NetServer::broadcastSnapshot(const WorldSnapshot& snap) {
