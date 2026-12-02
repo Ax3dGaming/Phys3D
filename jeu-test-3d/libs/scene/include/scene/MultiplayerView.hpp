@@ -91,6 +91,8 @@ private:
     float m_time{0.0f};
     bool m_camInitialized{false};
     bool m_wasAlive{true};
+    bool m_hasPendingTeleportYaw{false};
+    float m_pendingTeleportYaw{0.0f};
     phys3d::Vec3 m_smoothedPos{0.0f, 1.8f, 10.0f};
 };
 

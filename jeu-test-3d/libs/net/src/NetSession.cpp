@@ -210,6 +210,13 @@ void NetServer::update(float frameDt) {
         }
     }
 
+    // Keep authoritative per-player ping synced from ENet peer RTT for the live Scoreboard!
+    for (const auto& [peer, pid] : m_peerToPlayer) {
+        if (peer) {
+            m_sim.setPlayerPing(pid, static_cast<std::uint16_t>(peer->roundTripTime));
+        }
+    }
+
     if (stepped) {
         m_latestSnapshot = m_sim.buildSnapshot();
         if (m_ticksSinceSnapshot >= 2) {

@@ -48,6 +48,10 @@ PlayerInputCmd makePlayerInputCmd(
     if (input.invertGlobalGravityPressed)    b |= BTN_INVERT_GLOBAL;
     if (input.toggleGravityPressed)          b |= BTN_TOGGLE_LOW_G;
     if (input.grappleHeld)                   b |= BTN_GRAPPLE;
+    if (input.dashPressed)                   b |= BTN_AIR_DASH;
+    if (input.meleePressed)                  b |= BTN_MELEE;
+    if (input.killstreakPressed)             b |= BTN_KILLSTREAK;
+    if (input.jumpHeld)                      b |= BTN_GLIDE;
     cmd.buttons = b;
     return cmd;
 }
@@ -78,6 +82,13 @@ void MultiplayerView::pushEvents(const std::vector<SimEvent>& events, PlayerId l
             m_killfeed.push_back({ev.text, toColor4(ev.color), 6.0f});
             while (m_killfeed.size() > 5) {
                 m_killfeed.pop_front();
+            }
+        } else if (ev.type == SimEventType::Teleport) {
+            m_explosions.push_back({ev.start, 2.0f, 0.25f});
+            m_explosions.push_back({ev.end, 2.4f, 0.30f});
+            if (ev.actorId == localPlayerId && ev.flag) {
+                m_hasPendingTeleportYaw = true;
+                m_pendingTeleportYaw = ev.radius;
             }
         }
     }
@@ -134,6 +145,12 @@ void MultiplayerView::syncLocalCamera(
         camera.setTargetGravityBasis(curr->gravityBasis, false);
     }
 
+    if (m_hasPendingTeleportYaw) {
+        m_smoothedPos = targetPos;
+        camera.setAngles(m_pendingTeleportYaw, camera.pitch());
+        m_hasPendingTeleportYaw = false;
+    }
+
     m_wasAlive = curr->alive;
     camera.updateBasis(frameDt);
     camera.setPosition(m_smoothedPos + camera.gravityUp() * 0.72f);
@@ -154,6 +171,11 @@ void MultiplayerView::syncPredictedCamera(
         m_camInitialized = true;
     } else {
         camera.setTargetGravityBasis(predictedBasis, false);
+    }
+
+    if (m_hasPendingTeleportYaw) {
+        camera.setAngles(m_pendingTeleportYaw, camera.pitch());
+        m_hasPendingTeleportYaw = false;
     }
 
     if (curr) {
@@ -254,7 +276,20 @@ void MultiplayerView::render(
             lines.push_back({p.grappleAnchor - Vec3{0, 0, s}, p.grappleAnchor + Vec3{0, 0, s}, coreCol});
         }
 
-        if (p.id == localPlayerId) continue;
+        if (p.id == localPlayerId) {
+            // Subtle first-person wing-tip airflow lines when gliding!
+            if (p.alive && p.gliding) {
+                const Vec3 wingCenter = camera.position() + camera.gravityUp() * 0.48f + camera.forward() * 0.75f;
+                const Vec3 wingL = wingCenter - camera.right() * 1.15f - camera.forward() * 0.30f;
+                const Vec3 wingR = wingCenter + camera.right() * 1.15f - camera.forward() * 0.30f;
+                const Color4 glideCol{0.28f, 0.94f, 1.0f, 0.90f};
+                lines.push_back({wingCenter, wingL, glideCol});
+                lines.push_back({wingCenter, wingR, glideCol});
+                lines.push_back({wingL, wingL - camera.forward() * 1.6f, {0.85f, 0.98f, 1.0f, 0.55f}});
+                lines.push_back({wingR, wingR - camera.forward() * 1.6f, {0.85f, 0.98f, 1.0f, 0.55f}});
+            }
+            continue;
+        }
 
         Color4 bodyCol = toColor4(p.color);
         if (!p.alive) {
@@ -271,6 +306,41 @@ void MultiplayerView::render(
 
         if (p.alive) {
             lines.push_back({visorPos, visorPos + fwd * 1.4f, {bodyCol.r, bodyCol.g, bodyCol.b, 0.9f}});
+
+            // Deployed 3D Energy Glider (Planeur) delta wings above gliding remote players!
+            if (p.gliding) {
+                const Quat wingRot = (gBasis * Quat::fromAxisAngle(Vec3::unitY(), -yaw)).normalized();
+                const Vec3 wingPos = pos + up * 1.45f;
+                const Vec3 wRight = wingRot.rotate({1.0f, 0.0f, 0.0f});
+                const Vec3 wFwd = wingRot.rotate({0.0f, 0.0f, -1.0f});
+                renderer.drawBox(Transform(wingPos, wingRot), {1.65f, 0.06f, 0.58f}, {0.22f, 0.90f, 1.0f, 0.85f}, true);
+                const Vec3 tipL = wingPos - wRight * 1.65f - wFwd * 0.35f;
+                const Vec3 tipR = wingPos + wRight * 1.65f - wFwd * 0.35f;
+                lines.push_back({wingPos + wFwd * 0.65f, tipL, {1.0f, 0.92f, 0.35f, 0.95f}});
+                lines.push_back({wingPos + wFwd * 0.65f, tipR, {1.0f, 0.92f, 0.35f, 0.95f}});
+                lines.push_back({tipL, tipL - wFwd * 2.2f, {0.45f, 0.96f, 1.0f, 0.70f}});
+                lines.push_back({tipR, tipR - wFwd * 2.2f, {0.45f, 0.96f, 1.0f, 0.70f}});
+            }
+
+            // Killstreak Overdrive / Upgraded Weapon fiery golden aura around remote player!
+            if (p.weaponUpgraded || p.overdriveTimer > 0.0f) {
+                const Color4 auraCol = (p.overdriveTimer > 0.0f)
+                    ? Color4{1.0f, 0.45f, 0.10f, 0.95f}
+                    : Color4{1.0f, 0.84f, 0.18f, 0.88f};
+                const int segs = 16;
+                const float rAura = 0.72f + 0.08f * std::sin(m_time * 7.5f);
+                Vec3 t1, t2;
+                computeBasis(up, t1, t2);
+                for (int i = 0; i < segs; ++i) {
+                    const float a0 = (static_cast<float>(i) / segs) * 2.0f * PI + m_time * 3.0f;
+                    const float a1 = (static_cast<float>(i + 1) / segs) * 2.0f * PI + m_time * 3.0f;
+                    lines.push_back({
+                        pos - up * 0.2f + (t1 * std::cos(a0) + t2 * std::sin(a0)) * rAura,
+                        pos - up * 0.2f + (t1 * std::cos(a1) + t2 * std::sin(a1)) * rAura,
+                        auraCol
+                    });
+                }
+            }
         }
 
         // Oddball (Patate Chaude) carrier golden beacon sphere + halo ring!
@@ -296,9 +366,89 @@ void MultiplayerView::render(
         }
     }
 
-    // 4. Translucent utility zones & gravity zones
+    // 4. Translucent utility zones, teleporters, power-ups & gravity zones
     for (const MapUtilityZone& u : m_map.utilityZones) {
         renderer.drawBox(Transform(u.position), u.halfExtents, toColor4(u.color), true);
+    }
+
+    // 4b. Momentum-preserving Teleporter Portals (animated rings + exit direction arrow!)
+    for (const MapTeleporter& tp : m_map.teleporters) {
+        const Quat q = eulerDegToQuat(tp.rotationDeg);
+        const Vec3 exitDir = q.rotate({0.0f, 0.0f, 1.0f}).normalized();
+        const Vec3 right = q.rotate({1.0f, 0.0f, 0.0f}).normalized();
+        const Vec3 up = q.rotate({0.0f, 1.0f, 0.0f}).normalized();
+        const Color4 c = toColor4(tp.color);
+        const Color4 coreCol{c.r, c.g, c.b, 0.24f};
+
+        renderer.drawBox(Transform(tp.position, q), {tp.radius * 0.85f, tp.radius * 0.85f, 0.08f}, coreCol, true);
+
+        const int segs = 24;
+        const float rOuter = tp.radius;
+        const float rInner = tp.radius * (0.68f + 0.08f * std::sin(m_time * 4.5f + static_cast<float>(tp.id)));
+        for (int i = 0; i < segs; ++i) {
+            const float a0 = (static_cast<float>(i) / segs) * 2.0f * PI + m_time * 1.4f;
+            const float a1 = (static_cast<float>(i + 1) / segs) * 2.0f * PI + m_time * 1.4f;
+            lines.push_back({
+                tp.position + (right * std::cos(a0) + up * std::sin(a0)) * rOuter,
+                tp.position + (right * std::cos(a1) + up * std::sin(a1)) * rOuter,
+                {c.r, c.g, c.b, 0.98f}
+            });
+            lines.push_back({
+                tp.position + (right * std::cos(-a0) + up * std::sin(-a0)) * rInner,
+                tp.position + (right * std::cos(-a1) + up * std::sin(-a1)) * rInner,
+                {1.0f, 1.0f, 1.0f, 0.80f}
+            });
+        }
+        const Vec3 tip = tp.position + exitDir * (tp.radius + 1.15f);
+        lines.push_back({tp.position, tip, {1.0f, 0.96f, 0.45f, 0.95f}});
+        lines.push_back({tip, tip - exitDir * 0.42f + right * 0.30f, {1.0f, 0.96f, 0.45f, 0.95f}});
+        lines.push_back({tip, tip - exitDir * 0.42f - right * 0.30f, {1.0f, 0.96f, 0.45f, 0.95f}});
+    }
+
+    // 4c. Server-managed Power-up Pickups (floating animated 3D icons)
+    for (const PowerupNetState& pu : currSnap.powerups) {
+        const Vec3 padPos = pu.position - Vec3{0.0f, 0.85f, 0.0f};
+        renderer.drawBox(Transform(padPos), {0.65f, 0.06f, 0.65f}, {0.30f, 0.36f, 0.44f, 0.65f}, true);
+        if (!pu.available) {
+            const int segs = 12;
+            for (int i = 0; i < segs; ++i) {
+                const float a0 = (static_cast<float>(i) / segs) * 2.0f * PI;
+                const float a1 = (static_cast<float>(i + 1) / segs) * 2.0f * PI;
+                lines.push_back({
+                    padPos + Vec3{std::cos(a0) * 0.55f, 0.12f, std::sin(a0) * 0.55f},
+                    padPos + Vec3{std::cos(a1) * 0.55f, 0.12f, std::sin(a1) * 0.55f},
+                    {0.65f, 0.72f, 0.80f, 0.55f}
+                });
+            }
+            continue;
+        }
+
+        const float bob = 0.22f * std::sin(m_time * 3.2f + static_cast<float>(pu.id) * 1.7f);
+        const Vec3 iconPos = pu.position + Vec3{0.0f, bob, 0.0f};
+        const Quat spin = Quat::fromAxisAngle(Vec3::unitY(), m_time * 2.2f + static_cast<float>(pu.id));
+
+        if (pu.activeType == PowerupType::Heal) {
+            const Color4 col{0.16f, 0.95f, 0.46f, 1.0f};
+            renderer.drawBox(Transform(iconPos, spin), {0.42f, 0.14f, 0.14f}, col, false);
+            renderer.drawBox(Transform(iconPos, spin), {0.14f, 0.42f, 0.14f}, col, false);
+        } else if (pu.activeType == PowerupType::SpeedBoost) {
+            const Color4 col{0.18f, 0.90f, 1.00f, 1.0f};
+            const Quat tilt = (spin * Quat::fromEulerXYZ(0.78f, 0.0f, 0.78f)).normalized();
+            renderer.drawBox(Transform(iconPos, tilt), {0.32f, 0.32f, 0.32f}, col, false);
+        } else {
+            const Color4 col{1.00f, 0.84f, 0.16f, 1.0f};
+            renderer.drawSphere(Transform(iconPos), 0.36f, col, false);
+            const int segs = 16;
+            for (int i = 0; i < segs; ++i) {
+                const float a0 = (static_cast<float>(i) / segs) * 2.0f * PI + m_time * 2.5f;
+                const float a1 = (static_cast<float>(i + 1) / segs) * 2.0f * PI + m_time * 2.5f;
+                lines.push_back({
+                    iconPos + Vec3{std::cos(a0) * 0.56f, 0.0f, std::sin(a0) * 0.56f},
+                    iconPos + Vec3{std::cos(a1) * 0.56f, 0.0f, std::sin(a1) * 0.56f},
+                    col
+                });
+            }
+        }
     }
 
     for (const auto& z : currSnap.gravityZones) {

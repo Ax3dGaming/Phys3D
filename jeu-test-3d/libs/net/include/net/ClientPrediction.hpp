@@ -85,8 +85,16 @@ private:
     bool m_invertedGravity{false};
     RoundMutator m_activeMutator{RoundMutator::None};
     bool m_grappleActive{false};
+    bool m_gliding{false};
     phys3d::Vec3 m_grappleAnchor{0.0f, 0.0f, 0.0f};
     float m_grappleCooldown{0.0f};
+    float m_dashCooldown{0.0f};
+    float m_glideCooldown{0.0f};
+    float m_speedBoostTimer{0.0f};
+    float m_staminaBoostTimer{0.0f};
+    float m_overdriveTimer{0.0f};
+    int m_currentStreak{0};
+    float m_teleportCooldown{0.0f};
     bool m_initialized{false};
     bool m_hasSyncedOnce{false};
 

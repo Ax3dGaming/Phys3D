@@ -34,8 +34,16 @@ void ClientPredictor::reset() {
     m_invertedGravity = false;
     m_activeMutator = RoundMutator::None;
     m_grappleActive = false;
+    m_gliding = false;
     m_grappleAnchor = Vec3::zero();
     m_grappleCooldown = 0.0f;
+    m_dashCooldown = 0.0f;
+    m_glideCooldown = 0.0f;
+    m_speedBoostTimer = 0.0f;
+    m_staminaBoostTimer = 0.0f;
+    m_overdriveTimer = 0.0f;
+    m_currentStreak = 0;
+    m_teleportCooldown = 0.0f;
     m_prevMatchOver = false;
     m_hasSyncedOnce = false;
     m_stats = {};
@@ -232,6 +240,41 @@ void ClientPredictor::simulateStep(const PlayerInputCmd& cmd, float fixedDt) {
         vT *= (1.0f - clamp(8.0f * fixedDt, 0.0f, 1.0f));
         body->setLinearVelocity(vT + vN);
         m_world.fixedStep(fixedDt);
+
+    // Predict momentum-preserving teleporters locally to avoid LAN portal rollback!
+    if (m_alive && m_teleportCooldown <= 0.0f && !m_map.teleporters.empty()) {
+        for (const MapTeleporter& src : m_map.teleporters) {
+            if (distanceSq(body->position(), src.position) > src.radius * src.radius) continue;
+            const MapTeleporter* dst = nullptr;
+            for (const MapTeleporter& cand : m_map.teleporters) {
+                if (cand.id == src.targetId && cand.id != src.id) { dst = &cand; break; }
+            }
+            if (!dst) continue;
+            const Quat qSrc = eulerDegToQuat(src.rotationDeg);
+            const Quat qDst = eulerDegToQuat(dst->rotationDeg);
+            const Vec3 exitDir = qDst.rotate({0.0f, 0.0f, 1.0f}).normalized();
+            const Vec3 vIn = body->linearVelocity();
+            const float inSpeed = vIn.length();
+            const float outSpeed = std::max(inSpeed * src.exitBoost, src.minExitSpeed);
+            Vec3 vOut = exitDir * outSpeed;
+            if (inSpeed >= 0.25f) {
+                Vec3 localV = qSrc.conjugate().rotate(vIn);
+                localV.z = std::max(std::abs(localV.z), inSpeed * 0.72f);
+                Vec3 outDir = qDst.rotate(localV).normalized();
+                if (dot(outDir, exitDir) >= 0.5f) vOut = outDir * outSpeed;
+            }
+            RigidBodyMotionState st = body->motionState();
+            st.transform.position = dst->position + exitDir * (dst->radius + 0.55f);
+            st.linearVelocity = vOut;
+            st.isSleeping = false;
+            body->setMotionState(st, true);
+            m_grappleActive = false;
+    m_gliding = false;
+            m_lastGroundVel = Vec3::zero();
+            m_teleportCooldown = 0.35f;
+            break;
+        }
+    }
         return;
     }
 
@@ -259,7 +302,21 @@ void ClientPredictor::simulateStep(const PlayerInputCmd& cmd, float fixedDt) {
 
     const bool grappleHeld = (cmd.buttons & BTN_GRAPPLE) != 0;
     const bool jumpPressed = (cmd.buttons & BTN_JUMP) != 0;
+    const bool dashPressed = (cmd.buttons & BTN_AIR_DASH) != 0;
     m_grappleCooldown = std::max(0.0f, m_grappleCooldown - fixedDt);
+    m_speedBoostTimer = std::max(0.0f, m_speedBoostTimer - fixedDt);
+    m_staminaBoostTimer = std::max(0.0f, m_staminaBoostTimer - fixedDt);
+    m_overdriveTimer = std::max(0.0f, m_overdriveTimer - fixedDt);
+    m_teleportCooldown = std::max(0.0f, m_teleportCooldown - fixedDt);
+    if (m_currentStreak >= 3) {
+        m_stamina = std::min(100.0f, m_stamina + 15.0f * fixedDt);
+    }
+    if (m_staminaBoostTimer > 0.0f || m_overdriveTimer > 0.0f) {
+        m_stamina = std::min(100.0f, m_stamina + 65.0f * fixedDt);
+        m_exhausted = false;
+    }
+    m_dashCooldown = std::max(0.0f, m_dashCooldown - fixedDt * ((m_staminaBoostTimer > 0.0f || m_overdriveTimer > 0.0f) ? 2.0f : 1.0f));
+    m_glideCooldown = std::max(0.0f, m_glideCooldown - fixedDt * ((m_staminaBoostTimer > 0.0f || m_overdriveTimer > 0.0f) ? 2.0f : 1.0f));
 
     if (grappleHeld) {
         if (!m_grappleActive && m_grappleCooldown <= 0.0f) {
@@ -282,6 +339,7 @@ void ClientPredictor::simulateStep(const PlayerInputCmd& cmd, float fixedDt) {
             const float dist = toAnchor.length();
             if (dist < 1.35f || dist > 75.0f) {
                 m_grappleActive = false;
+    m_gliding = false;
                 m_grappleCooldown = (m_activeMutator == RoundMutator::InfiniteGrapple) ? 0.05f : 0.25f;
             } else {
                 const Vec3 pullDir = toAnchor / dist;
@@ -300,12 +358,14 @@ void ClientPredictor::simulateStep(const PlayerInputCmd& cmd, float fixedDt) {
                 if (jumpPressed) {
                     body->setLinearVelocity(vel + up * 7.0f + pullDir * 5.0f);
                     m_grappleActive = false;
+    m_gliding = false;
                     m_grappleCooldown = (m_activeMutator == RoundMutator::InfiniteGrapple) ? 0.05f : 0.25f;
                 }
             }
         }
     } else if (m_grappleActive) {
         m_grappleActive = false;
+    m_gliding = false;
         m_grappleCooldown = (m_activeMutator == RoundMutator::InfiniteGrapple) ? 0.05f : 0.25f;
     }
 
@@ -326,7 +386,10 @@ void ClientPredictor::simulateStep(const PlayerInputCmd& cmd, float fixedDt) {
         sprinting = true;
     }
 
-    const float speed = sprinting ? m_cfg.sprintSpeed : m_cfg.walkSpeed;
+    float speedMult = (m_speedBoostTimer > 0.0f) ? 1.45f : 1.0f;
+    if (m_overdriveTimer > 0.0f) speedMult *= 1.20f;
+    else if (m_currentStreak >= 3) speedMult *= 1.15f;
+    const float speed = (sprinting ? m_cfg.sprintSpeed : m_cfg.walkSpeed) * speedMult;
     const float accelRate = m_grappleActive ? 2.2f : (grounded ? m_cfg.groundAccel : m_cfg.airAccel);
 
     Vec3 vel = body->linearVelocity();
@@ -354,8 +417,91 @@ void ClientPredictor::simulateStep(const PlayerInputCmd& cmd, float fixedDt) {
         m_lastGroundVel = Vec3::zero();
     }
 
+    // Predict Glider (Planeur) locally in mid-air when holding SPACE (with 4s cooldown after closing)
+    const bool wantGlide = (cmd.buttons & BTN_GLIDE) != 0;
+    const float vertSpeed = dot(vN, up);
+    const bool glideAllowed = m_gliding || (m_glideCooldown <= 0.0f);
+    if (wantGlide && glideAllowed && !grounded && !m_grappleActive && (vertSpeed < 0.8f) && !m_exhausted && m_stamina > 1.0f) {
+        m_gliding = true;
+        if (m_activeMutator != RoundMutator::InfiniteGrapple && m_staminaBoostTimer <= 0.0f && m_overdriveTimer <= 0.0f) {
+            m_stamina = std::max(0.0f, m_stamina - 7.5f * fixedDt);
+            m_timeSinceStaminaUse = 0.0f;
+            if (m_stamina <= 0.0f) m_exhausted = true;
+        }
+        const float newVert = vertSpeed + (-2.2f - vertSpeed) * clamp(10.0f * fixedDt, 0.0f, 1.0f);
+        vN = up * newVert;
+        const Vec3 glideDir = isMoving ? moveDir : hFwd.normalized();
+        const float baseGlideSpeed = 12.2f * speedMult;
+        const float curHorizSpeed = vT.length();
+        const float desiredSpeed = std::max(baseGlideSpeed, curHorizSpeed * (1.0f - 0.15f * fixedDt));
+        vT += (glideDir * desiredSpeed - vT) * clamp(5.2f * fixedDt, 0.0f, 1.0f);
+    } else {
+        if (m_gliding) {
+            m_glideCooldown = GameSimulation::GLIDE_COOLDOWN;
+        }
+        m_gliding = false;
+    }
+
     body->setLinearVelocity(vT + vN);
+
+    // Predict Air Dash locally so dashes feel instant on LAN clients!
+    if (dashPressed && m_dashCooldown <= 0.0f && m_stamina >= GameSimulation::AIR_DASH_STAMINA_COST) {
+        m_stamina = std::max(0.0f, m_stamina - GameSimulation::AIR_DASH_STAMINA_COST);
+        m_timeSinceStaminaUse = 0.0f;
+        if (m_stamina <= 0.0f) m_exhausted = true;
+        const Quat lookRot = (m_gravityBasis * Quat::fromAxisAngle(Vec3::unitY(), -cmd.yaw) * Quat::fromAxisAngle(Vec3::unitX(), cmd.pitch)).normalized();
+        const Vec3 aimDir = lookRot.rotate({0.0f, 0.0f, -1.0f}).normalized();
+        Vec3 dashDir = isMoving ? moveDir : (grounded ? hFwd : aimDir);
+        if (dashDir.lengthSq() < 1e-4f) dashDir = hFwd;
+        dashDir.normalize();
+
+        m_grappleActive = false;
+    m_gliding = false;
+        Vec3 dashVel = dashDir * 21.0f;
+        if (!grounded && dot(dashDir, up) < 0.35f) {
+            dashVel += up * 2.8f;
+        }
+        body->setLinearVelocity(dashVel);
+        m_lastGroundVel = Vec3::zero();
+        m_dashCooldown = GameSimulation::AIR_DASH_COOLDOWN;
+    }
+
     m_world.fixedStep(fixedDt);
+
+    // Predict momentum-preserving teleporters locally to avoid LAN portal rollback!
+    if (m_alive && m_teleportCooldown <= 0.0f && !m_map.teleporters.empty()) {
+        for (const MapTeleporter& src : m_map.teleporters) {
+            if (distanceSq(body->position(), src.position) > src.radius * src.radius) continue;
+            const MapTeleporter* dst = nullptr;
+            for (const MapTeleporter& cand : m_map.teleporters) {
+                if (cand.id == src.targetId && cand.id != src.id) { dst = &cand; break; }
+            }
+            if (!dst) continue;
+            const Quat qSrc = eulerDegToQuat(src.rotationDeg);
+            const Quat qDst = eulerDegToQuat(dst->rotationDeg);
+            const Vec3 exitDir = qDst.rotate({0.0f, 0.0f, 1.0f}).normalized();
+            const Vec3 vIn = body->linearVelocity();
+            const float inSpeed = vIn.length();
+            const float outSpeed = std::max(inSpeed * src.exitBoost, src.minExitSpeed);
+            Vec3 vOut = exitDir * outSpeed;
+            if (inSpeed >= 0.25f) {
+                Vec3 localV = qSrc.conjugate().rotate(vIn);
+                localV.z = std::max(std::abs(localV.z), inSpeed * 0.72f);
+                Vec3 outDir = qDst.rotate(localV).normalized();
+                if (dot(outDir, exitDir) >= 0.5f) vOut = outDir * outSpeed;
+            }
+            RigidBodyMotionState st = body->motionState();
+            st.transform.position = dst->position + exitDir * (dst->radius + 0.55f);
+            st.linearVelocity = vOut;
+            st.isSleeping = false;
+            body->setMotionState(st, true);
+            m_grappleActive = false;
+    m_gliding = false;
+            m_lastGroundVel = Vec3::zero();
+            m_teleportCooldown = 0.35f;
+            break;
+        }
+    }
 
     for (const Vec3& imp : m_pendingJumpImpulses) {
         Vec3 v = body->linearVelocity();
@@ -488,7 +634,14 @@ void ClientPredictor::reconcile(const WorldSnapshot& serverSnap, PlayerId localP
     m_exhausted = srv->exhausted;
     m_alive = srv->alive;
     m_grappleActive = srv->grappleActive;
+    m_gliding = srv->gliding;
     m_grappleAnchor = srv->grappleAnchor;
+    m_dashCooldown = srv->dashCooldownRatio * GameSimulation::AIR_DASH_COOLDOWN;
+    m_glideCooldown = srv->glideCooldownRatio * GameSimulation::GLIDE_COOLDOWN;
+    m_speedBoostTimer = srv->speedBoostTimer;
+    m_staminaBoostTimer = srv->staminaBoostTimer;
+    m_overdriveTimer = srv->overdriveTimer;
+    m_currentStreak = srv->currentStreak;
 
     // Match server personal gravity direction if outside zones
     const Vec3 srvUp = m_gravityBasis.rotate(Vec3::unitY()).normalized();

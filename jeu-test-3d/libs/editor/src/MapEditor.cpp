@@ -146,6 +146,12 @@ Vec3* MapEditor::selectedPositionPtr() {
     if (m_selKind == EditorSelectionKind::UtilityZone && m_selIndex < static_cast<int>(m_map.utilityZones.size())) {
         return &m_map.utilityZones[m_selIndex].position;
     }
+    if (m_selKind == EditorSelectionKind::Teleporter && m_selIndex < static_cast<int>(m_map.teleporters.size())) {
+        return &m_map.teleporters[m_selIndex].position;
+    }
+    if (m_selKind == EditorSelectionKind::Powerup && m_selIndex < static_cast<int>(m_map.powerups.size())) {
+        return &m_map.powerups[m_selIndex].position;
+    }
     return nullptr;
 }
 
@@ -360,6 +366,14 @@ void MapEditor::pickObjectAtMouse(float mouseX, float mouseY, int width, int hei
         Collider col = z.isSphere ? Collider::makeSphere(z.radius) : Collider::makeBox(z.halfExtents);
         testCollider(col, Transform(z.position, eulerDegToQuat(z.rotationDeg)), EditorSelectionKind::GravityZone, i);
     }
+    for (int i = 0; i < static_cast<int>(m_map.teleporters.size()); ++i) {
+        const MapTeleporter& tp = m_map.teleporters[i];
+        testCollider(Collider::makeSphere(tp.radius), Transform(tp.position), EditorSelectionKind::Teleporter, i);
+    }
+    for (int i = 0; i < static_cast<int>(m_map.powerups.size()); ++i) {
+        const MapPowerupSpawner& pu = m_map.powerups[i];
+        testCollider(Collider::makeSphere(0.8f), Transform(pu.position), EditorSelectionKind::Powerup, i);
+    }
 
     m_selKind = bestKind;
     m_selIndex = bestIdx;
@@ -392,6 +406,23 @@ void MapEditor::duplicateSelection() {
         copy.position.x += 2.0f;
         m_map.utilityZones.push_back(copy);
         m_selIndex = static_cast<int>(m_map.utilityZones.size()) - 1;
+    } else if (m_selKind == EditorSelectionKind::Teleporter && m_selIndex < static_cast<int>(m_map.teleporters.size())) {
+        MapTeleporter copy = m_map.teleporters[m_selIndex];
+        std::uint32_t maxId = 0;
+        for (const auto& t : m_map.teleporters) maxId = std::max(maxId, t.id);
+        const std::uint32_t origId = copy.id;
+        copy.id = maxId + 1;
+        copy.targetId = origId;
+        copy.name = "Portail_" + std::to_string(copy.id);
+        copy.position.x += 4.0f;
+        m_map.teleporters.push_back(copy);
+        m_selIndex = static_cast<int>(m_map.teleporters.size()) - 1;
+    } else if (m_selKind == EditorSelectionKind::Powerup && m_selIndex < static_cast<int>(m_map.powerups.size())) {
+        MapPowerupSpawner copy = m_map.powerups[m_selIndex];
+        copy.name += "_copy";
+        copy.position.x += 2.0f;
+        m_map.powerups.push_back(copy);
+        m_selIndex = static_cast<int>(m_map.powerups.size()) - 1;
     }
 }
 
@@ -408,6 +439,10 @@ void MapEditor::deleteSelection() {
         m_map.gravityZones.erase(m_map.gravityZones.begin() + m_selIndex);
     } else if (m_selKind == EditorSelectionKind::UtilityZone && m_selIndex < static_cast<int>(m_map.utilityZones.size())) {
         m_map.utilityZones.erase(m_map.utilityZones.begin() + m_selIndex);
+    } else if (m_selKind == EditorSelectionKind::Teleporter && m_selIndex < static_cast<int>(m_map.teleporters.size())) {
+        m_map.teleporters.erase(m_map.teleporters.begin() + m_selIndex);
+    } else if (m_selKind == EditorSelectionKind::Powerup && m_selIndex < static_cast<int>(m_map.powerups.size())) {
+        m_map.powerups.erase(m_map.powerups.begin() + m_selIndex);
     }
 
     m_selKind = EditorSelectionKind::None;
@@ -679,6 +714,30 @@ void MapEditor::drawLeftPaletteAndOutliner() {
                 m_selKind = EditorSelectionKind::UtilityZone;
                 m_selIndex = static_cast<int>(m_map.utilityZones.size()) - 1;
             }
+            if (ImGui::Button("Teleporteur", ImVec2(120, 0))) {
+                std::uint32_t maxId = 0;
+                for (const auto& t : m_map.teleporters) maxId = std::max(maxId, t.id);
+                MapTeleporter tp;
+                tp.id = maxId + 1;
+                tp.targetId = (tp.id % 2 == 1) ? (tp.id + 1) : (tp.id - 1);
+                tp.name = "Portail_" + std::to_string(tp.id);
+                tp.position = spawnPosAhead();
+                tp.color = (tp.id % 2 == 1) ? MapColor{0.15f, 0.85f, 1.0f, 0.90f} : MapColor{1.0f, 0.52f, 0.14f, 0.90f};
+                m_map.teleporters.push_back(tp);
+                m_selKind = EditorSelectionKind::Teleporter;
+                m_selIndex = static_cast<int>(m_map.teleporters.size()) - 1;
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Spawner Bonus", ImVec2(120, 0))) {
+                MapPowerupSpawner pu;
+                pu.name = "Bonus_" + std::to_string(m_map.powerups.size() + 1);
+                pu.position = spawnPosAhead();
+                pu.type = PowerupType::Random;
+                pu.respawnTime = 14.0f;
+                m_map.powerups.push_back(pu);
+                m_selKind = EditorSelectionKind::Powerup;
+                m_selIndex = static_cast<int>(m_map.powerups.size()) - 1;
+            }
         }
 
         ImGui::Separator();
@@ -723,6 +782,32 @@ void MapEditor::drawLeftPaletteAndOutliner() {
                     ImGui::PushID(3000 + i);
                     if (ImGui::Selectable(m_map.utilityZones[i].name.c_str(), sel)) {
                         m_selKind = EditorSelectionKind::UtilityZone;
+                        m_selIndex = i;
+                    }
+                    ImGui::PopID();
+                }
+                ImGui::TreePop();
+            }
+            if (ImGui::TreeNode("Teleporteurs")) {
+                for (int i = 0; i < static_cast<int>(m_map.teleporters.size()); ++i) {
+                    const bool sel = (m_selKind == EditorSelectionKind::Teleporter && m_selIndex == i);
+                    ImGui::PushID(3500 + i);
+                    const std::string lbl = m_map.teleporters[i].name + " (#" + std::to_string(m_map.teleporters[i].id)
+                                          + " -> #" + std::to_string(m_map.teleporters[i].targetId) + ")";
+                    if (ImGui::Selectable(lbl.c_str(), sel)) {
+                        m_selKind = EditorSelectionKind::Teleporter;
+                        m_selIndex = i;
+                    }
+                    ImGui::PopID();
+                }
+                ImGui::TreePop();
+            }
+            if (ImGui::TreeNode("Spawners Bonus")) {
+                for (int i = 0; i < static_cast<int>(m_map.powerups.size()); ++i) {
+                    const bool sel = (m_selKind == EditorSelectionKind::Powerup && m_selIndex == i);
+                    ImGui::PushID(3800 + i);
+                    if (ImGui::Selectable(m_map.powerups[i].name.c_str(), sel)) {
+                        m_selKind = EditorSelectionKind::Powerup;
                         m_selIndex = i;
                     }
                     ImGui::PopID();
@@ -880,6 +965,28 @@ void MapEditor::drawRightInspector() {
                 ImGui::DragFloat("Debit (PV/s)", &u.rate, 1.0f, 1.0f, 200.0f);
             }
             ImGui::ColorEdit4("Couleur", &u.color.r);
+        } else if (m_selKind == EditorSelectionKind::Teleporter && m_selIndex < static_cast<int>(m_map.teleporters.size())) {
+            MapTeleporter& tp = m_map.teleporters[m_selIndex];
+            inputTextString("Nom", tp.name);
+            int idVal = static_cast<int>(tp.id);
+            int tgtVal = static_cast<int>(tp.targetId);
+            if (ImGui::InputInt("ID Portail", &idVal)) tp.id = static_cast<std::uint32_t>(std::max(1, idVal));
+            if (ImGui::InputInt("ID Cible", &tgtVal)) tp.targetId = static_cast<std::uint32_t>(std::max(1, tgtVal));
+            ImGui::DragFloat3("Position", &tp.position.x, step);
+            ImGui::DragFloat3("Rotation Sortie (deg)", &tp.rotationDeg.x, 1.0f, -180.0f, 180.0f);
+            ImGui::DragFloat("Rayon", &tp.radius, 0.05f, 0.6f, 5.0f);
+            ImGui::DragFloat("Boost Sortie", &tp.exitBoost, 0.05f, 0.5f, 2.5f);
+            ImGui::DragFloat("Vitesse Min", &tp.minExitSpeed, 0.5f, 2.0f, 35.0f);
+            ImGui::ColorEdit4("Couleur", &tp.color.r);
+        } else if (m_selKind == EditorSelectionKind::Powerup && m_selIndex < static_cast<int>(m_map.powerups.size())) {
+            MapPowerupSpawner& pu = m_map.powerups[m_selIndex];
+            inputTextString("Nom", pu.name);
+            int tIdx = static_cast<int>(pu.type);
+            if (ImGui::Combo("Type Bonus", &tIdx, "Aleatoire\0Soin (+55 PV)\0Boost Vitesse\0Stamina Max\0")) {
+                pu.type = static_cast<PowerupType>(tIdx);
+            }
+            ImGui::DragFloat3("Position", &pu.position.x, step);
+            ImGui::DragFloat("Respawn (s)", &pu.respawnTime, 0.5f, 3.0f, 60.0f);
         }
     }
     ImGui::End();
@@ -939,8 +1046,37 @@ void MapEditor::renderScene(Renderer& renderer, int width, int height) {
         }
     }
 
-    // Debug lines: gravity arrows + selection highlight + gizmo axes
+    // Draw teleporters & power-up spawners
+    for (const MapTeleporter& tp : m_map.teleporters) {
+        const Quat q = eulerDegToQuat(tp.rotationDeg);
+        const Color4 c = toColor4(tp.color);
+        renderer.drawBox(Transform(tp.position, q), {tp.radius * 0.85f, tp.radius * 0.85f, 0.10f}, {c.r, c.g, c.b, 0.35f}, true);
+    }
+    for (const MapPowerupSpawner& pu : m_map.powerups) {
+        const Color4 c = (pu.type == PowerupType::Heal) ? Color4{0.16f, 0.95f, 0.46f, 0.85f}
+                       : (pu.type == PowerupType::SpeedBoost) ? Color4{0.18f, 0.90f, 1.0f, 0.85f}
+                       : (pu.type == PowerupType::MaxStamina) ? Color4{1.0f, 0.84f, 0.16f, 0.85f}
+                       : Color4{0.90f, 0.55f, 1.0f, 0.85f};
+        renderer.drawSphere(Transform(pu.position), 0.42f, c, false);
+    }
+
+    // Debug lines: gravity arrows + teleporter exit arrows & links + selection highlight + gizmo axes
     std::vector<DebugLine> lines;
+    for (const MapTeleporter& tp : m_map.teleporters) {
+        const Quat q = eulerDegToQuat(tp.rotationDeg);
+        const Vec3 exitDir = q.rotate({0.0f, 0.0f, 1.0f}).normalized();
+        const Vec3 right = q.rotate({1.0f, 0.0f, 0.0f}).normalized();
+        const Vec3 tip = tp.position + exitDir * (tp.radius + 1.4f);
+        lines.push_back({tp.position, tip, {1.0f, 0.95f, 0.35f, 1.0f}});
+        lines.push_back({tip, tip - exitDir * 0.45f + right * 0.32f, {1.0f, 0.95f, 0.35f, 1.0f}});
+        lines.push_back({tip, tip - exitDir * 0.45f - right * 0.32f, {1.0f, 0.95f, 0.35f, 1.0f}});
+        for (const MapTeleporter& dst : m_map.teleporters) {
+            if (dst.id == tp.targetId && dst.id != tp.id) {
+                lines.push_back({tp.position, dst.position, {tp.color.r, tp.color.g, tp.color.b, 0.55f}});
+                break;
+            }
+        }
+    }
     for (const MapGravityZone& z : m_map.gravityZones) {
         if (z.mode == GravityZoneMode::Directional && z.gravity.lengthSq() > 0.1f) {
             const Vec3 dir = z.gravity.normalized();
@@ -975,6 +1111,14 @@ void MapEditor::renderScene(Renderer& renderer, int width, int height) {
         const auto& u = m_map.utilityZones[m_selIndex];
         pushWireBox(lines, Transform(u.position), u.halfExtents + Vec3(0.05f), selCol);
         pushGizmoArrows(gizmoLines, u.position, m_hoveredGizmoAxis, m_activeGizmoAxis);
+    } else if (m_selKind == EditorSelectionKind::Teleporter && m_selIndex >= 0 && m_selIndex < static_cast<int>(m_map.teleporters.size())) {
+        const auto& tp = m_map.teleporters[m_selIndex];
+        pushWireBox(lines, Transform(tp.position, eulerDegToQuat(tp.rotationDeg)), Vec3(tp.radius + 0.08f), selCol);
+        pushGizmoArrows(gizmoLines, tp.position, m_hoveredGizmoAxis, m_activeGizmoAxis);
+    } else if (m_selKind == EditorSelectionKind::Powerup && m_selIndex >= 0 && m_selIndex < static_cast<int>(m_map.powerups.size())) {
+        const auto& pu = m_map.powerups[m_selIndex];
+        pushWireBox(lines, Transform(pu.position), Vec3(0.55f), selCol);
+        pushGizmoArrows(gizmoLines, pu.position, m_hoveredGizmoAxis, m_activeGizmoAxis);
     }
 
     renderer.drawDebugLines(lines, false);

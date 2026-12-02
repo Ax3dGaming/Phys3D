@@ -1,3 +1,4 @@
+#include "UiTheme.hpp"
 #include "camera/Camera.hpp"
 #include "editor/MapEditor.hpp"
 #include "input/InputManager.hpp"
@@ -76,6 +77,11 @@ void ensureBuiltInMapsExist(const std::string& mapsDir) {
     if (!fs::exists(titanPath, ec)) {
         game::MapSerializer::saveToFile(game::MapSerializer::createTitanArena(), titanPath);
     }
+
+    const std::string tutorialPath = mapsDir + "/tutorial_arena.json";
+    if (!fs::exists(tutorialPath, ec)) {
+        game::MapSerializer::saveToFile(game::MapSerializer::createTutorialArena(), tutorialPath);
+    }
 }
 
 void printControls() {
@@ -84,16 +90,17 @@ void printControls() {
               << "==========================================================\n"
               << "  ZQSD / WASD    : Se deplacer\n"
               << "  Souris         : Regarder autour\n"
-              << "  Espace / Shift : Sauter / Courir (stamina)\n"
+              << "  Espace / Shift : Sauter (+ maintenir en l'air = Planeur!) / Courir\n"
+              << "  Ctrl Gauche    : Air Dash directionnel (25 stamina)\n"
               << "  A (AZERTY) / Q : Grappin physique (maintenir + Espace)\n"
               << "  1 / 2 / 3      : Pulse Rifle / Rocket / Gravity Gun\n"
               << "  Clic Gauche    : Tirer (recul propulsif sur Rocket!)\n"
+              << "  F / Clic M     : Coup de Couteau rapide (100 PV dans le dos!)\n"
               << "  Clic Droit / V : Gravity Shift (marcher sur murs/plafond)\n"
               << "  C / X          : Puits de Gravite (3s) / Reset gravite\n"
               << "  E / B / G      : Explosion / Inverser gravite / Lune-Terre\n"
               << "  4 / 5 / 6      : Spawn Cube / Sphere / Capsule (Solo)\n"
-              << "  F2             : Editeur d'arenes 3D (en Solo)\n"
-              << "  Tab            : Menu Pause / Ajouter-Retirer Bots\n"
+              << "  F2 / Tab / Esc : Editeur 3D / Scoreboard / Menu Pause\n"
               << "==========================================================\n\n";
 }
 
@@ -110,6 +117,11 @@ int runHeadlessSmokeTest(const std::string& mapsDir) {
     }
     if (!game::MapSerializer::loadFromFile(mapsDir + "/titan_station.json", titanMap, &err)) {
         std::cerr << "[SmokeTest] Failed to load titan_station.json: " << err << "\n";
+        return 1;
+    }
+    game::MapData tutMap;
+    if (!game::MapSerializer::loadFromFile(mapsDir + "/tutorial_arena.json", tutMap, &err)) {
+        std::cerr << "[SmokeTest] Failed to load tutorial_arena.json: " << err << "\n";
         return 1;
     }
 
@@ -194,6 +206,224 @@ int runHeadlessSmokeTest(const std::string& mapsDir) {
         if (!rider || std::abs(platX) < 3.0f || std::abs(rider->position.x - platX) > 0.35f) {
             std::cerr << "[SmokeTest] Moving platform ride failed! platX=" << platX
                       << " riderX=" << (rider ? rider->position.x : -999.0f) << "\n";
+            return 1;
+        }
+    }
+
+    // 2c. Verify Air Dash (burst speed + stamina + cooldown) & Melee Knife (damage + backstab!)
+    {
+        game::MapData duelMap = game::MapSerializer::createEmptyArena("DuelTest");
+        duelMap.spawnPoints.clear();
+        duelMap.spawnPoints.push_back({"Attacker", {0.0f, 1.8f, 2.0f}, 0.0f, {0.0f, -1.0f, 0.0f}, 0});
+        duelMap.spawnPoints.push_back({"Victim",   {0.0f, 1.8f, 0.2f}, 0.0f, {0.0f, -1.0f, 0.0f}, 1});
+
+        game::GameSimulation dSim;
+        dSim.setMatchSettings({});
+        dSim.loadMap(duelMap);
+        const game::PlayerId pAtk = dSim.addPlayer("Atk");
+        const game::PlayerId pVic = dSim.addPlayer("Vic");
+
+        // Victim faces same direction (yaw=0 -> looking -Z), Attacker is behind at z=2.0 -> Backstab!
+        game::PlayerInputCmd meleeCmd{};
+        meleeCmd.tick = 1;
+        meleeCmd.yaw = 0.0f;
+        meleeCmd.pitch = 0.0f;
+        meleeCmd.buttons = game::BTN_MELEE;
+        dSim.submitInput(pAtk, meleeCmd);
+        dSim.stepTick(game::GameSimulation::FIXED_DT);
+
+        const auto* vicAfter = dSim.findPlayerState(pVic);
+        if (!vicAfter || vicAfter->alive || vicAfter->deaths < 1) {
+            std::cerr << "[SmokeTest] Melee backstab failed! alive=" << (vicAfter ? vicAfter->alive : true) << "\n";
+            return 1;
+        }
+
+        // Now test Air Dash burst velocity + stamina drain + cooldown
+        game::PlayerInputCmd dashCmd{};
+        dashCmd.tick = 2;
+        dashCmd.moveRight = 1.0f;
+        dashCmd.buttons = game::BTN_AIR_DASH;
+        dSim.submitInput(pAtk, dashCmd);
+        dSim.stepTick(game::GameSimulation::FIXED_DT);
+
+        const auto* atkAfter = dSim.findPlayerState(pAtk);
+        if (!atkAfter || atkAfter->velocity.length() < 15.0f || atkAfter->dashCooldownRatio <= 0.5f || atkAfter->stamina > 80.0f) {
+            std::cerr << "[SmokeTest] Air Dash failed! speed=" << (atkAfter ? atkAfter->velocity.length() : 0.0f)
+                      << " cd=" << (atkAfter ? atkAfter->dashCooldownRatio : 0.0f) << "\n";
+            return 1;
+        }
+    }
+
+    // 2d. Verify Momentum-Preserving Teleporters (player + rocket) & Server Power-up Respawn!
+    {
+        game::MapData tpMap = game::MapSerializer::createEmptyArena("TpPowerupTest");
+        tpMap.spawnPoints.clear();
+        tpMap.spawnPoints.push_back({"Entry", {0.0f, 1.8f, 3.0f}, 0.0f, {0.0f, -1.0f, 0.0f}, 0});
+        // Portal 1 at (0, 1.8, 0) -> Portal 2 at (0, 10.0, -10.0) pointing along +X (yaw=90 deg)!
+        tpMap.teleporters.push_back({"TP_A", 1, 2, {0.0f, 1.8f, 0.0f}, {0.0f, 0.0f, 0.0f}, 1.5f, 1.1f, 12.0f, {0.1f, 0.8f, 1.0f, 0.9f}});
+        tpMap.teleporters.push_back({"TP_B", 2, 1, {0.0f, 10.0f, -10.0f}, {0.0f, 90.0f, 0.0f}, 1.5f, 1.1f, 12.0f, {1.0f, 0.5f, 0.1f, 0.9f}});
+        tpMap.powerups.push_back({"SpeedTest", {0.0f, 1.8f, 2.5f}, game::PowerupType::SpeedBoost, 3.0f});
+
+        game::GameSimulation tpSim;
+        tpSim.setMatchSettings({});
+        tpSim.loadMap(tpMap);
+        const game::PlayerId pId = tpSim.addPlayer("PortalRunner");
+
+        // Tick 1: pick up SpeedBoost right next to spawn (distance 0.5m) & run forward (-Z) into TP_A!
+        bool teleported = false;
+        bool gotSpeedBuff = false;
+        bool puRespawned = false;
+        for (int i = 0; i < 240; ++i) {
+            game::PlayerInputCmd cmd{};
+            cmd.tick = static_cast<std::uint32_t>(i + 1);
+            cmd.moveForward = (i < 45) ? 1.0f : 0.0f;
+            if (i == 2) {
+                cmd.weapon = game::WeaponType::RocketLauncher;
+                cmd.buttons = game::BTN_SHOOT; // Fire rocket straight into TP_A!
+            }
+            tpSim.submitInput(pId, cmd);
+            tpSim.stepTick(game::GameSimulation::FIXED_DT);
+
+            const auto snap = tpSim.buildSnapshot();
+            if (const auto* st = tpSim.findPlayerState(pId)) {
+                if (st->speedBoostTimer > 5.0f) gotSpeedBuff = true;
+                if (!teleported && st->position.y > 7.5f && st->velocity.x > 8.0f) {
+                    teleported = true;
+                }
+            }
+            if (i > 210 && !snap.powerups.empty() && snap.powerups[0].available) {
+                puRespawned = true;
+            }
+        }
+        if (!gotSpeedBuff || !teleported || !puRespawned) {
+            std::cerr << "[SmokeTest] Teleporter/Powerup test failed! buff=" << gotSpeedBuff
+                      << " tp=" << teleported << " respawn=" << puRespawned << "\n";
+            return 1;
+        }
+    }
+
+    // 2e. Verify Killstreaks (5-kill streak -> Upgraded Weapon + [R] Overdrive 3-Rocket Barrage!)
+    {
+        game::MapData ksMap = game::MapSerializer::createEmptyArena("KillstreakTest");
+        ksMap.spawnPoints.clear();
+        ksMap.spawnPoints.push_back({"Killer", {0.0f, 1.8f, 2.0f}, 0.0f, {0.0f, -1.0f, 0.0f}, 0});
+        ksMap.spawnPoints.push_back({"Target", {0.0f, 1.8f, 0.3f}, 0.0f, {0.0f, -1.0f, 0.0f}, 1});
+
+        game::GameSimulation ksSim;
+        game::MatchSettings ksCfg;
+        ksCfg.scoreLimit = 10;
+        ksCfg.randomMutators = false;
+        ksCfg.initialMutator = game::RoundMutator::None;
+        ksSim.setMatchSettings(ksCfg);
+        ksSim.loadMap(ksMap);
+        const game::PlayerId pK = ksSim.addPlayer("Ace");
+        const game::PlayerId pT = ksSim.addPlayer("Dummy");
+
+        std::uint32_t t = 1;
+        for (int k = 0; k < 5; ++k) {
+            // Wait until target respawns (respawnDelay = 2.0s = 120 ticks)
+            for (int w = 0; w < 140; ++w) {
+                const auto* ts = ksSim.findPlayerState(pT);
+                if (ts && ts->alive) break;
+                ksSim.stepTick(game::GameSimulation::FIXED_DT);
+            }
+            // Aim PulseRifle directly at target and fire until killed (verifies 5-kill streak + upgraded Pulse+!)
+            for (int s = 0; s < 90; ++s) {
+                const auto* ksPtr = ksSim.findPlayerState(pK);
+                if (!ksPtr) break;
+                const game::PlayerNetState ks = *ksPtr;
+                const auto* tsPtr = ksSim.findPlayerState(pT);
+                if (!tsPtr || !tsPtr->alive) break;
+                const game::PlayerNetState ts = *tsPtr;
+                const phys3d::Vec3 d = (ts.position + phys3d::Vec3{0.0f, 0.25f, 0.0f}) - (ks.position + phys3d::Vec3{0.0f, 0.72f, 0.0f});
+                const float horiz = std::sqrt(d.x * d.x + d.z * d.z);
+                const float yaw = std::atan2(d.x, -d.z);
+                const float pitch = std::atan2(d.y, std::max(horiz, 0.001f));
+                game::PlayerInputCmd cmd{};
+                cmd.tick = t++;
+                cmd.yaw = yaw;
+                cmd.pitch = pitch;
+                cmd.weapon = game::WeaponType::PulseRifle;
+                cmd.buttons = game::BTN_SHOOT;
+                ksSim.submitInput(pK, cmd);
+                ksSim.stepTick(game::GameSimulation::FIXED_DT);
+            }
+        }
+
+        const auto* aceBefore = ksSim.findPlayerState(pK);
+        if (!aceBefore || aceBefore->currentStreak < 5 || !aceBefore->weaponUpgraded || !aceBefore->killstreakReady) {
+            std::cerr << "[SmokeTest] Killstreak unlock failed! streak=" << (aceBefore ? aceBefore->currentStreak : -1)
+                      << " upg=" << (aceBefore ? aceBefore->weaponUpgraded : false)
+                      << " ready=" << (aceBefore ? aceBefore->killstreakReady : false) << "\n";
+            return 1;
+        }
+
+        // Trigger [R] Overdrive + 3-rocket barrage into open air!
+        const std::size_t bodiesBefore = ksSim.buildSnapshot().bodies.size();
+        game::PlayerInputCmd rCmd{};
+        rCmd.tick = t++;
+        rCmd.yaw = 0.0f;
+        rCmd.pitch = 0.25f;
+        rCmd.buttons = game::BTN_KILLSTREAK;
+        ksSim.submitInput(pK, rCmd);
+        ksSim.stepTick(game::GameSimulation::FIXED_DT);
+
+        const auto snapAfter = ksSim.buildSnapshot();
+        const auto* aceAfter = ksSim.findPlayerState(pK);
+        if (!aceAfter || aceAfter->killstreakReady || aceAfter->overdriveTimer < 9.0f || snapAfter.bodies.size() < bodiesBefore + 3) {
+            std::cerr << "[SmokeTest] Killstreak Overdrive activation failed! overdrive="
+                      << (aceAfter ? aceAfter->overdriveTimer : 0.0f) << "\n";
+            return 1;
+        }
+    }
+
+    // 2f. Verify Glider (Planeur): holding SPACE in mid-air caps sink speed, glides forward, zero fall damage!
+    {
+        game::MapData glideMap = game::MapSerializer::createEmptyArena("GliderTest");
+        glideMap.spawnPoints.clear();
+        glideMap.spawnPoints.push_back({"HighDrop", {0.0f, 14.0f, 6.0f}, 0.0f, {0.0f, -1.0f, 0.0f}, 0});
+
+        game::GameSimulation gSim;
+        gSim.setMatchSettings({});
+        gSim.loadMap(glideMap);
+        const game::PlayerId pG = gSim.addPlayer("Pilot");
+
+        bool sawGliding = false;
+        float minVertVel = 0.0f;
+        for (int i = 0; i < 120; ++i) {
+            game::PlayerInputCmd cmd{};
+            cmd.tick = static_cast<std::uint32_t>(i + 1);
+            cmd.moveForward = 1.0f;
+            cmd.buttons = game::BTN_GLIDE;
+            gSim.submitInput(pG, cmd);
+            gSim.stepTick(game::GameSimulation::FIXED_DT);
+
+            if (const auto* st = gSim.findPlayerState(pG)) {
+                if (st->gliding) {
+                    sawGliding = true;
+                    minVertVel = std::min(minVertVel, st->velocity.y);
+                }
+            }
+        }
+        // Release SPACE -> glider closes and triggers 4s cooldown; re-holding immediately must stay blocked!
+        game::PlayerInputCmd relCmd{};
+        relCmd.tick = 121;
+        gSim.submitInput(pG, relCmd);
+        gSim.stepTick(game::GameSimulation::FIXED_DT);
+
+        game::PlayerInputCmd retryCmd{};
+        retryCmd.tick = 122;
+        retryCmd.buttons = game::BTN_GLIDE;
+        gSim.submitInput(pG, retryCmd);
+        gSim.stepTick(game::GameSimulation::FIXED_DT);
+
+        const auto* finalG = gSim.findPlayerState(pG);
+        if (!sawGliding || !finalG || minVertVel < -5.5f || finalG->health < 99.0f ||
+            finalG->position.z > 0.0f || finalG->gliding || finalG->glideCooldownRatio < 0.85f) {
+            std::cerr << "[SmokeTest] Glider test failed! gliding=" << sawGliding
+                      << " minVy=" << minVertVel << " hp=" << (finalG ? finalG->health : 0.0f)
+                      << " z=" << (finalG ? finalG->position.z : 999.0f)
+                      << " cd=" << (finalG ? finalG->glideCooldownRatio : 0.0f) << "\n";
             return 1;
         }
     }
@@ -283,57 +513,335 @@ int runHeadlessSmokeTest(const std::string& mapsDir) {
     return ok ? 0 : 1;
 }
 
-void drawWeaponBarHud(
-    game::WeaponType activeWeapon,
-    float cdRatio,
-    bool carryingOddball,
-    bool grappleActive,
-    int width,
-    int height,
-    bool soloHint
-) {
-    const ImGuiWindowFlags hudFlags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
-                                      ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoInputs |
-                                      ImGuiWindowFlags_NoSavedSettings;
+struct TutorialState {
+    static constexpr int TOTAL_STEPS = 9;
+    bool active{false};
+    int step{0};               // 0..8 = active lessons, 9 = completed!
+    float completeFlash{0.0f}; // Brief emerald celebration before advancing
+    bool stepCleared{false};
 
-    ImGui::SetNextWindowPos(ImVec2(static_cast<float>(width) * 0.5f, static_cast<float>(height) - 18.0f), ImGuiCond_Always, ImVec2(0.5f, 1.0f));
-    ImGui::SetNextWindowSize(ImVec2(530.0f, 0.0f), ImGuiCond_Always);
-    ImGui::SetNextWindowBgAlpha(0.72f);
-    if (ImGui::Begin("##WeaponBarHUD", nullptr, hudFlags)) {
-        if (carryingOddball) {
-            ImGui::TextColored(ImVec4(1.0f, 0.84f, 0.16f, 1.0f), "ORBE GRAVITATIONNEL PORTE — Tir bloque (Grappin A/Q actif !)");
-        } else {
-            const char* names[3] = {"[1] Pulse Rifle", "[2] Rocket", "[3] Gravity Gun"};
-            const ImVec4 cols[3] = {
-                {0.25f, 0.92f, 1.00f, 1.0f},
-                {1.00f, 0.50f, 0.16f, 1.0f},
-                {0.80f, 0.35f, 1.00f, 1.0f}
-            };
-            for (int i = 0; i < 3; ++i) {
-                if (i > 0) ImGui::SameLine(0.0f, 16.0f);
-                const bool active = (static_cast<int>(activeWeapon) == i);
-                if (active) {
-                    ImGui::TextColored(cols[i], "> %s <", names[i]);
-                } else {
-                    ImGui::TextDisabled("%s", names[i]);
-                }
-            }
-            if (grappleActive) {
-                ImGui::SameLine(0.0f, 14.0f);
-                ImGui::TextColored(ImVec4(0.25f, 1.0f, 0.88f, 1.0f), "[GRAPPIN]");
-            }
+    // Per-step progress trackers
+    phys3d::Vec3 lastPos{0.0f, 1.8f, 22.0f};
+    bool hasLastPos{false};
+    float movedDistance{0.0f};
+    bool sprinted{false};
+    bool switchedWeapon{false};
+    bool firedWeapon{false};
+    game::WeaponType initialWeapon{game::WeaponType::PulseRifle};
+
+    void start(game::WeaponType curWeapon) {
+        active = true;
+        step = 0;
+        completeFlash = 0.0f;
+        stepCleared = false;
+        hasLastPos = false;
+        movedDistance = 0.0f;
+        sprinted = false;
+        switchedWeapon = false;
+        firedWeapon = false;
+        initialWeapon = curWeapon;
+    }
+
+    void stop() {
+        active = false;
+    }
+
+    void advanceNow(game::WeaponType curWeapon) {
+        if (step < TOTAL_STEPS) {
+            ++step;
         }
-        ImGui::ProgressBar(1.0f - cdRatio, ImVec2(-1.0f, 5.0f), "");
-        if (soloHint) {
-            ImGui::TextDisabled("Clic G: Tir | Clic D: GravShift | A/Q: Grappin | C: Puits 3s | 4-6: Props | F2: Editeur");
+        stepCleared = false;
+        completeFlash = 0.0f;
+        movedDistance = 0.0f;
+        sprinted = false;
+        switchedWeapon = false;
+        firedWeapon = false;
+        initialWeapon = curWeapon;
+    }
+
+    void update(
+        const game::FrameInput& input,
+        const game::WorldSnapshot& snap,
+        game::PlayerId localId,
+        game::WeaponType curWeapon,
+        float dt
+    ) {
+        if (!active || step >= TOTAL_STEPS) return;
+
+        if (stepCleared) {
+            completeFlash -= dt;
+            if (completeFlash <= 0.0f) {
+                advanceNow(curWeapon);
+            }
+            return;
+        }
+
+        const game::PlayerNetState* me = nullptr;
+        for (const auto& p : snap.players) {
+            if (p.id == localId) { me = &p; break; }
+        }
+        if (!me) return;
+
+        float frameDist = 0.0f;
+        if (hasLastPos) {
+            frameDist = phys3d::distance(me->position, lastPos);
+        }
+        lastPos = me->position;
+        hasLastPos = true;
+
+        bool done = false;
+        switch (step) {
+            case 0: // Movement & Sprint
+                if (frameDist < 5.0f) movedDistance += frameDist;
+                if (input.sprint && frameDist > 0.01f) sprinted = true;
+                done = (movedDistance >= 4.5f) || (sprinted && movedDistance >= 2.0f);
+                break;
+            case 1: // Air Dash (Ctrl)
+                done = (me->dashCooldownRatio > 0.05f) || input.dashPressed;
+                break;
+            case 2: // Grappling Hook (A / Q)
+                done = me->grappleActive;
+                break;
+            case 3: // Glider / Planeur (Hold SPACE in mid-air)
+                done = me->gliding;
+                break;
+            case 4: // 3 Weapons & Recoil
+                if (curWeapon != initialWeapon || input.weaponSelect != 0 || input.weaponWheelDelta != 0) {
+                    switchedWeapon = true;
+                }
+                if (input.shootPressed || input.shootHeld || me->weaponCooldownRatio > 0.05f) {
+                    firedWeapon = true;
+                }
+                done = switchedWeapon && firedWeapon;
+                break;
+            case 5: // Knife / Melee (F or Middle Click)
+                done = (me->meleeCooldownRatio > 0.05f) || input.meleePressed;
+                break;
+            case 6: // Teleporters & Power-ups
+                done = (me->speedBoostTimer > 0.1f) || (me->staminaBoostTimer > 0.1f) ||
+                       (me->healFlash > 0.15f) || (frameDist > 6.0f);
+                break;
+            case 7: // Gravity Manipulation (Gravity Shift, Gravity Well 3s, Global Invert/Moon)
+                done = input.gravityShiftPressed || input.raycastPushPressed ||
+                       input.gravityVortexPressed || input.invertGlobalGravityPressed ||
+                       input.toggleGravityPressed || (snap.globalGravityCooldown > 0.5f) ||
+                       (me->gravityBasis.rotate(phys3d::Vec3::unitY()).y < 0.7f);
+                break;
+            case 8: // Combat, Killstreaks & Scoreboard
+                done = (me->kills >= 1);
+                break;
+            default:
+                break;
+        }
+
+        if (done) {
+            stepCleared = true;
+            completeFlash = 0.85f;
+        }
+    }
+};
+
+void drawTutorialOverlay(const game::ui::UiFonts& fonts, const TutorialState& tut) {
+    if (!tut.active) return;
+    using namespace game::ui;
+
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+                                   ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoInputs |
+                                   ImGuiWindowFlags_NoSavedSettings;
+
+    ImGui::SetNextWindowPos(ImVec2(16.0f, 16.0f), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(400.0f, 0.0f), ImGuiCond_Always);
+    ImGui::SetNextWindowBgAlpha(0.86f);
+
+    if (ImGui::Begin("##TutorialCard", nullptr, flags)) {
+        const bool finished = (tut.step >= TutorialState::TOTAL_STEPS);
+        const ImVec4 accent = (finished || tut.stepCleared) ? Palette::Emerald : Palette::Cyan;
+        drawCardTopAccent(accent, 3.0f);
+
+        ImGui::PushFont(fonts.bold);
+        ImGui::TextColored(accent, finished ? "TUTORIEL TERMINE !" : "TUTORIEL INTERACTIF");
+        ImGui::PopFont();
+        ImGui::SameLine();
+        char stepBadge[32]{};
+        if (finished) {
+            std::snprintf(stepBadge, sizeof(stepBadge), "9 / 9 VALIDE");
         } else {
-            ImGui::TextDisabled("Clic G: Tir | 1-3/Molette: Arme | Clic D: GravShift | A/Q: Grappin | C: Puits 3s");
+            std::snprintf(stepBadge, sizeof(stepBadge), "ETAPE %d / %d", tut.step + 1, TutorialState::TOTAL_STEPS);
+        }
+        drawPillBadge(fonts, stepBadge, accent);
+
+        const float prog = static_cast<float>(std::min(tut.step + (tut.stepCleared ? 1 : 0), TutorialState::TOTAL_STEPS))
+                         / static_cast<float>(TutorialState::TOTAL_STEPS);
+        ImGui::ProgressBar(prog, ImVec2(-1.0f, 5.0f), "");
+        ImGui::Dummy(ImVec2(0.0f, 4.0f));
+
+        if (finished) {
+            ImGui::TextWrapped("Bravo ! Vous maitrisez toutes les mecaniques de Phys3D Arena.");
+            ImGui::Dummy(ImVec2(0.0f, 4.0f));
+            ImGui::PushFont(fonts.small);
+            ImGui::TextColored(Palette::TextMuted, "Continuez a vous entrainer librement ici, ou appuyez sur Echap pour retourner au Menu Principal et lancer une partie LAN ou Solo !");
+            ImGui::PopFont();
+        } else {
+            struct Lesson {
+                const char* title;
+                const char* keys;
+                const char* desc;
+                const char* tip;
+            };
+            static const Lesson lessons[TutorialState::TOTAL_STEPS] = {
+                {
+                    "1. Deplacements & Sprint",
+                    "ZQSD / WASD  +  Shift",
+                    "Deplacez-vous dans l'arene et maintenez Shift pour sprinter (consomme de la stamina, barre bleue en bas a gauche).",
+                    "Astuce : les plateformes mobiles vertes vous transportent automatiquement !"
+                },
+                {
+                    "2. Air Dash Directionnel",
+                    "Ctrl Gauche",
+                    "Appuyez sur Ctrl Gauche pour faire un dash brusque dans votre direction (au sol ou en plein vol, coute 25 stamina).",
+                    "Astuce : annule votre vitesse de chute et permet d'esquiver les roquettes !"
+                },
+                {
+                    "3. Grappin Physique",
+                    "A (AZERTY) / Q (QWERTY)",
+                    "Visez une poutre doree au plafond ou un mur, maintenez A (ou Q) pour vous balancer, puis appuyez sur Espace pour un saut-catapulte !",
+                    "Astuce : combinez Grappin -> Air Dash pour traverser toute l'arene."
+                },
+                {
+                    "4. Planeur (Vol Plane)",
+                    "Maintenir Espace en l'air",
+                    "Sautez sur le tremplin orange (a droite) ou depuis une hauteur, puis maintenez Espace en descendant pour deployer le planeur !",
+                    "Astuce : conserve votre elan, 0 degat de chute, recharge de 4s a la fermeture."
+                },
+                {
+                    "5. Arsenal 3 Armes & Rocket Jump",
+                    "1 / 2 / 3 (ou Molette)  +  Clic Gauche",
+                    "Changez d'arme puis tirez ! [1] Pulse Rifle laser, [2] Rocket Launcher (propulse par le recul !), [3] Gravity Gun.",
+                    "Astuce : tirez une roquette [2] vers le sol en sautant pour vous propulser !"
+                },
+                {
+                    "6. Couteau & Bidons Explosifs",
+                    "F  ou  Clic Molette",
+                    "Donnez un coup de couteau rapide (55 PV de face, 100 PV one-shot dans le dos !). Faites exploser les bidons rouges ou brisez un mur orange.",
+                    "Astuce : les bidons explosent en chaine et brisent les ponts destructibles !"
+                },
+                {
+                    "7. Teleporteurs & Bonus",
+                    "Portail Cyan  •  Bonus Flottants",
+                    "Ramassez un bonus flottant devant vous (Vitesse +45%, Stamina Max, Soin) ou traversez le portail cyan a gauche !",
+                    "Astuce : les portails conservent votre vitesse et teleporteront aussi vos roquettes !"
+                },
+                {
+                    "8. Manipulation de la Gravite",
+                    "Clic Droit / V  •  C  •  B / G  •  X",
+                    "Visez un mur ou le plafond + Clic Droit (ou V) pour marcher dessus ! Touche C = Puits de Gravite (3s), B = Inverser gravite, G = Lune, X = Reset.",
+                    "Astuce : inverser la gravite [B] fait ecraser les spheres d'acier sur les ennemis !"
+                },
+                {
+                    "9. Combat, Killstreaks & Scores",
+                    "Eliminez le Bot  •  Tab (Scores)  •  R",
+                    "Eliminez Bot_Alpha au fond du hall ! En partie : 3 kills = Momentum (+15% vit.), 5 kills = Arme+ et [R] Salve de 3 roquettes Overdrive !",
+                    "Astuce : maintenez Tab a tout moment pour voir Kills, Series et Ping."
+                }
+            };
+
+            const Lesson& L = lessons[tut.step];
+            ImGui::PushFont(fonts.bold);
+            ImGui::TextColored(Palette::TextPrimary, "%s", L.title);
+            ImGui::PopFont();
+            drawPillBadge(fonts, L.keys, Palette::Gold);
+            ImGui::Dummy(ImVec2(0.0f, 3.0f));
+            ImGui::TextWrapped("%s", L.desc);
+            ImGui::Dummy(ImVec2(0.0f, 4.0f));
+            ImGui::PushFont(fonts.small);
+            if (tut.stepCleared) {
+                ImGui::TextColored(Palette::Emerald, ">>> ETAPE VALIDEE ! Passage a la suite... <<<");
+            } else {
+                ImGui::TextColored(Palette::TextMuted, "%s", L.tip);
+                ImGui::Dummy(ImVec2(0.0f, 2.0f));
+                ImGui::TextColored(ImVec4(0.50f, 0.58f, 0.70f, 0.90f), "Echap : Menu Pause (Passer l'etape / Quitter tutoriel)");
+            }
+            ImGui::PopFont();
         }
     }
     ImGui::End();
 }
 
+void drawWeaponBarHud(
+    const game::ui::UiFonts& fonts,
+    game::WeaponType activeWeapon,
+    float cdRatio,
+    float dashCdRatio,
+    float meleeCdRatio,
+    float glideCdRatio,
+    bool carryingOddball,
+    bool weaponUpgraded,
+    bool grappleActive,
+    bool gliding,
+    int width,
+    int height,
+    bool soloHint
+) {
+    using namespace game::ui;
+    const ImGuiWindowFlags hudFlags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+                                      ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoInputs |
+                                      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground;
+
+    const float totalW = 540.0f;
+    ImGui::SetNextWindowPos(ImVec2(static_cast<float>(width) * 0.5f, static_cast<float>(height) - 12.0f), ImGuiCond_Always, ImVec2(0.5f, 1.0f));
+    ImGui::SetNextWindowSize(ImVec2(totalW, 0.0f), ImGuiCond_Always);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(4.0f, 4.0f));
+    if (ImGui::Begin("##WeaponBarHUD", nullptr, hudFlags)) {
+        // Top row: 4 compact ability chips (Air Dash, Knife, Glider, Grapple)
+        const float chipW = (totalW - 38.0f) * 0.25f;
+        drawAbilityChip(fonts, "[Ctrl]", "Dash", false, dashCdRatio, dashCdRatio * game::GameSimulation::AIR_DASH_COOLDOWN, Palette::Cyan, chipW);
+        ImGui::SameLine(0.0f, 8.0f);
+        drawAbilityChip(fonts, "[F]", "Lame", false, meleeCdRatio, meleeCdRatio * game::GameSimulation::MELEE_COOLDOWN, Palette::TextPrimary, chipW);
+        ImGui::SameLine(0.0f, 8.0f);
+        drawAbilityChip(fonts, "[Esp]", "Planeur", gliding, glideCdRatio, glideCdRatio * game::GameSimulation::GLIDE_COOLDOWN, Palette::Cyan, chipW);
+        ImGui::SameLine(0.0f, 8.0f);
+        drawAbilityChip(fonts, "[A]", "Grappin", grappleActive, 0.0f, 0.0f, Palette::Emerald, chipW);
+
+        ImGui::Dummy(ImVec2(0.0f, 2.0f));
+
+        // Bottom row: 3 stylized weapon cards (or Oddball carrier notice)
+        if (carryingOddball) {
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            const float w = totalW - 14.0f;
+            const float h = 48.0f;
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), toU32(ImVec4(0.28f, 0.20f, 0.04f, 0.90f)), 10.0f);
+            dl->AddRect(p, ImVec2(p.x + w, p.y + h), toU32(Palette::Gold, 0.95f), 10.0f, 0, 2.0f);
+            ImGui::PushFont(fonts.bold);
+            const char* msg = "ORBE PORTE — Tir bloque (Grappin, Dash, Planeur & Lame actifs !)";
+            const ImVec2 ts = ImGui::CalcTextSize(msg);
+            dl->AddText(ImVec2(p.x + (w - ts.x) * 0.5f, p.y + (h - ts.y) * 0.5f), toU32(Palette::Gold), msg);
+            ImGui::PopFont();
+            ImGui::Dummy(ImVec2(w, h));
+        } else {
+            const float cardW = (totalW - 30.0f) / 3.0f;
+            drawWeaponSlotCard(fonts, "1", weaponUpgraded ? "PULSE+" : "PULSE", activeWeapon == game::WeaponType::PulseRifle, weaponUpgraded, Palette::Cyan, cdRatio, cardW);
+            ImGui::SameLine(0.0f, 8.0f);
+            drawWeaponSlotCard(fonts, "2", weaponUpgraded ? "ROCKET+" : "ROCKET", activeWeapon == game::WeaponType::RocketLauncher, weaponUpgraded, Palette::Amber, cdRatio, cardW);
+            ImGui::SameLine(0.0f, 8.0f);
+            drawWeaponSlotCard(fonts, "3", weaponUpgraded ? "GRAV+" : "GRAVITY", activeWeapon == game::WeaponType::GravityDisruptor, weaponUpgraded, Palette::Violet, cdRatio, cardW);
+        }
+
+        ImGui::PushFont(fonts.small);
+        const char* hint = soloHint
+            ? "Clic D: GravShift  |  C: Puits 3s  |  4-6: Props  |  Tab: Scores  |  Esc: Pause  |  F2: Editeur"
+            : "Clic D: GravShift  |  C: Puits 3s  |  B/G: Gravite  |  Tab: Scores  |  Esc: Pause";
+        const ImVec2 hs = ImGui::CalcTextSize(hint);
+        ImGui::SetCursorPosX((totalW - hs.x) * 0.5f);
+        ImGui::TextColored(ImVec4(0.75f, 0.82f, 0.92f, 0.85f), "%s", hint);
+        ImGui::PopFont();
+    }
+    ImGui::End();
+    ImGui::PopStyleVar();
+}
+
 void drawMultiplayerOverlays(
+    const game::ui::UiFonts& fonts,
     const game::WorldSnapshot& snap,
     const game::MultiplayerView& view,
     game::PlayerId localId,
@@ -341,106 +849,103 @@ void drawMultiplayerOverlays(
     const std::string& headerInfo,
     int width,
     int height,
+    bool showFullScoreboard,
     bool isSolo = false
 ) {
+    using namespace game::ui;
     const ImGuiWindowFlags hudFlags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
                                       ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoInputs |
                                       ImGuiWindowFlags_NoSavedSettings;
 
-    // 1. Top-Center Active Mutator & Oddball Banner
-    float topBannerY = 12.0f;
+    // 1. Top-Center Active Mutator & Oddball Glass Pills
+    float topBannerY = 14.0f;
     if (snap.activeMutator != game::RoundMutator::None) {
         ImGui::SetNextWindowPos(ImVec2(static_cast<float>(width) * 0.5f, topBannerY), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
-        ImGui::SetNextWindowBgAlpha(0.75f);
-        if (ImGui::Begin("##MutatorHUD", nullptr, hudFlags | ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6.0f, 4.0f));
+        if (ImGui::Begin("##MutatorHUD", nullptr, hudFlags | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoBackground)) {
+            char mBuf[128]{};
             if (snap.activeMutator == game::RoundMutator::PeriodicInvert) {
-                ImGui::TextColored(
-                    ImVec4(0.76f, 0.48f, 1.0f, 1.0f),
-                    "MUTATEUR : %s (inversion dans %.1fs)",
-                    game::mutatorDisplayName(snap.activeMutator),
-                    std::max(0.0f, snap.mutatorCountdown)
-                );
+                std::snprintf(mBuf, sizeof(mBuf), "MUTATEUR : %s  (%.1fs)", game::mutatorDisplayName(snap.activeMutator), std::max(0.0f, snap.mutatorCountdown));
+                drawPillBadge(fonts, mBuf, Palette::Violet);
             } else {
-                ImGui::TextColored(
-                    ImVec4(0.42f, 0.92f, 1.0f, 1.0f),
-                    "MUTATEUR : %s",
-                    game::mutatorDisplayName(snap.activeMutator)
-                );
+                std::snprintf(mBuf, sizeof(mBuf), "MUTATEUR : %s", game::mutatorDisplayName(snap.activeMutator));
+                drawPillBadge(fonts, mBuf, Palette::Cyan);
             }
         }
         ImGui::End();
-        topBannerY += 38.0f;
+        ImGui::PopStyleVar();
+        topBannerY += 34.0f;
     }
 
     if (snap.gameMode == game::GameModeType::Oddball) {
         ImGui::SetNextWindowPos(ImVec2(static_cast<float>(width) * 0.5f, topBannerY), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
-        ImGui::SetNextWindowBgAlpha(0.78f);
-        if (ImGui::Begin("##OddballHUD", nullptr, hudFlags | ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6.0f, 4.0f));
+        if (ImGui::Begin("##OddballHUD", nullptr, hudFlags | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoBackground)) {
+            char oBuf[128]{};
             if (snap.oddballCarrierId == localId) {
-                ImGui::TextColored(
-                    snap.oddballHeavyPhase ? ImVec4(1.0f, 0.45f, 0.16f, 1.0f) : ImVec4(1.0f, 0.90f, 0.22f, 1.0f),
-                    "PATATE CHAUDE : VOUS PORTEZ L'ORBE ! [%s]",
-                    snap.oddballHeavyPhase ? "ULTRA-LOURD" : "FLOTTANT"
-                );
+                std::snprintf(oBuf, sizeof(oBuf), "VOUS PORTEZ L'ORBE  •  %s", snap.oddballHeavyPhase ? "ULTRA-LOURD" : "FLOTTANT");
+                drawPillBadge(fonts, oBuf, snap.oddballHeavyPhase ? Palette::Amber : Palette::Gold);
             } else if (snap.oddballCarrierId != game::INVALID_PLAYER_ID) {
                 std::string carrierName = "Inconnu";
                 for (const auto& p : snap.players) {
                     if (p.id == snap.oddballCarrierId) { carrierName = p.name; break; }
                 }
-                ImGui::TextColored(
-                    ImVec4(1.0f, 0.80f, 0.24f, 1.0f),
-                    "PATATE CHAUDE : Porte par %s [%s]",
-                    carrierName.c_str(),
-                    snap.oddballHeavyPhase ? "LOURD" : "FLOTTANT"
-                );
+                std::snprintf(oBuf, sizeof(oBuf), "ORBE : %s  [%s]", carrierName.c_str(), snap.oddballHeavyPhase ? "LOURD" : "FLOTTANT");
+                drawPillBadge(fonts, oBuf, Palette::Gold);
             } else {
-                ImGui::TextColored(ImVec4(1.0f, 0.92f, 0.35f, 1.0f), "PATATE CHAUDE : Orbe libre dans l'arene !");
+                drawPillBadge(fonts, "PATATE CHAUDE : ORBE LIBRE DANS L'ARENE", Palette::Gold);
             }
         }
         ImGui::End();
+        ImGui::PopStyleVar();
     }
 
-    // 2. Top-Right Scoreboard + Killfeed
-    ImGui::SetNextWindowPos(ImVec2(static_cast<float>(width) - 312.0f, 12.0f), ImGuiCond_Always);
-    ImGui::SetNextWindowSize(ImVec2(300.0f, 0.0f), ImGuiCond_Always);
-    ImGui::SetNextWindowBgAlpha(0.68f);
+    std::vector<const game::PlayerNetState*> sorted;
+    sorted.reserve(snap.players.size());
+    for (const auto& p : snap.players) sorted.push_back(&p);
+    std::sort(sorted.begin(), sorted.end(), [](const auto* a, const auto* b) {
+        return a->kills > b->kills;
+    });
+
+    // 2. Top-Right Glass HUD Card (Status, Global Gravity Cooldown, Mini-Leaderboard & Killfeed)
+    ImGui::SetNextWindowPos(ImVec2(static_cast<float>(width) - 324.0f, 14.0f), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(310.0f, 0.0f), ImGuiCond_Always);
+    ImGui::SetNextWindowBgAlpha(0.76f);
     if (ImGui::Begin("##ScoreboardHUD", nullptr, hudFlags)) {
-        ImGui::TextColored(ImVec4(0.45f, 0.85f, 1.0f, 1.0f), "%s", headerInfo.c_str());
+        drawCardTopAccent(Palette::Cyan, 2.5f);
+        ImGui::PushFont(fonts.bold);
+        ImGui::TextColored(Palette::Cyan, "%s", headerInfo.c_str());
+        ImGui::PopFont();
+
+        ImGui::PushFont(fonts.small);
         if (snap.gameMode == game::GameModeType::Oddball) {
-            ImGui::TextDisabled("Patate Chaude : premier a %d pts", snap.fragLimit);
+            ImGui::TextColored(Palette::TextMuted, "Patate Chaude  •  Objectif %d pts", snap.fragLimit);
         } else {
-            ImGui::TextDisabled("Match FFA : premier a %d frags", snap.fragLimit);
+            ImGui::TextColored(Palette::TextMuted, "Deathmatch FFA  •  Objectif %d frags", snap.fragLimit);
         }
-        // Global gravity status + shared cooldown indicator ([B] Invert / [G] Moon)
+        ImGui::PopFont();
+
+        // Global gravity status pill
         const char* gravLabel = snap.invertedGravity
             ? (snap.lowGravity ? "Inversee + Lune" : "Inversee (+Y)")
             : (snap.lowGravity ? "Lunaire (0.3x)" : "Normale (-Y)");
+        char gBuf[96]{};
         if (snap.globalGravityCooldown > 0.05f) {
-            ImGui::TextColored(
-                ImVec4(1.0f, 0.58f, 0.24f, 1.0f),
-                "Gravite [B/G] : %s (%.1fs)",
-                gravLabel,
-                snap.globalGravityCooldown
-            );
+            std::snprintf(gBuf, sizeof(gBuf), "Gravite [B/G] : %s  (%.1fs)", gravLabel, snap.globalGravityCooldown);
+            drawPillBadge(fonts, gBuf, Palette::Amber);
         } else {
-            ImGui::TextColored(
-                ImVec4(0.35f, 0.92f, 0.52f, 1.0f),
-                "Gravite [B/G] : %s (PRETE)",
-                gravLabel
-            );
+            std::snprintf(gBuf, sizeof(gBuf), "Gravite [B/G] : %s  •  PRETE", gravLabel);
+            drawPillBadge(fonts, gBuf, Palette::Emerald);
         }
+
         ImGui::Separator();
 
-        std::vector<const game::PlayerNetState*> sorted;
-        sorted.reserve(snap.players.size());
-        for (const auto& p : snap.players) sorted.push_back(&p);
-        std::sort(sorted.begin(), sorted.end(), [](const auto* a, const auto* b) {
-            return a->kills > b->kills;
-        });
-
-        for (const auto* p : sorted) {
+        const std::size_t maxMini = std::min<std::size_t>(sorted.size(), 5);
+        for (std::size_t idx = 0; idx < maxMini; ++idx) {
+            const auto* p = sorted[idx];
             const bool isMe = (p->id == localId);
             const bool hasOrb = (snap.gameMode == game::GameModeType::Oddball && snap.oddballCarrierId == p->id);
+            if (isMe) ImGui::PushFont(fonts.bold);
             ImGui::TextColored(
                 ImVec4(p->color.r, p->color.g, p->color.b, 1.0f),
                 "%s%s%s",
@@ -448,51 +953,195 @@ void drawMultiplayerOverlays(
                 isMe ? " *" : "",
                 hasOrb ? " [ORBE]" : ""
             );
-            ImGui::SameLine(165.0f);
+            ImGui::SameLine(178.0f);
             if (snap.gameMode == game::GameModeType::Oddball) {
-                ImGui::Text("%d pts  %dD  %dPV", p->kills, p->deaths, static_cast<int>(std::round(p->health)));
+                ImGui::Text("%d pts  %dD", p->kills, p->deaths);
             } else {
                 ImGui::Text("%dK / %dD  %dPV", p->kills, p->deaths, static_cast<int>(std::round(p->health)));
             }
+            if (isMe) ImGui::PopFont();
         }
 
         if (!view.killfeed().empty()) {
             ImGui::Separator();
+            ImGui::PushFont(fonts.small);
             for (const auto& kf : view.killfeed()) {
-                const float a = phys3d::clamp(kf.timeLeft / 1.5f, 0.2f, 1.0f);
+                const float a = phys3d::clamp(kf.timeLeft / 1.5f, 0.25f, 1.0f);
                 ImGui::TextColored(ImVec4(kf.color.r, kf.color.g, kf.color.b, a), "%s", kf.text.c_str());
             }
+            ImGui::PopFont();
         }
     }
     ImGui::End();
 
-    // 3. Bottom-Center Weapon Bar + Grapple/Oddball status
+    // 3. Bottom-Center Weapon Cards + Ability Chips + Active Buffs/Killstreak Pills
     float cdRatio = 0.0f;
+    float dashCdRatio = 0.0f;
+    float meleeCdRatio = 0.0f;
+    float glideCdRatio = 0.0f;
+    float speedBuff = 0.0f;
+    float staminaBuff = 0.0f;
+    float overdriveBuff = 0.0f;
+    int myStreak = 0;
+    bool myUpgraded = false;
+    bool myKsReady = false;
     bool grappleActive = false;
+    bool gliding = false;
     for (const auto& p : snap.players) {
         if (p.id == localId) {
             cdRatio = p.weaponCooldownRatio;
+            dashCdRatio = p.dashCooldownRatio;
+            meleeCdRatio = p.meleeCooldownRatio;
+            glideCdRatio = p.glideCooldownRatio;
+            speedBuff = p.speedBoostTimer;
+            staminaBuff = p.staminaBoostTimer;
+            overdriveBuff = p.overdriveTimer;
+            myStreak = p.currentStreak;
+            myUpgraded = p.weaponUpgraded;
+            myKsReady = p.killstreakReady;
             grappleActive = p.grappleActive;
+            gliding = p.gliding;
             break;
         }
     }
+    if (speedBuff > 0.05f || staminaBuff > 0.05f || overdriveBuff > 0.05f || myKsReady || myStreak >= 3) {
+        ImGui::SetNextWindowPos(ImVec2(static_cast<float>(width) * 0.5f, static_cast<float>(height) - 122.0f), ImGuiCond_Always, ImVec2(0.5f, 1.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(4.0f, 4.0f));
+        if (ImGui::Begin("##BuffsHUD", nullptr, hudFlags | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoBackground)) {
+            bool first = true;
+            auto nextPill = [&]() {
+                if (!first) ImGui::SameLine(0.0f, 8.0f);
+                first = false;
+            };
+            char bBuf[96]{};
+            if (myKsReady) {
+                nextPill();
+                drawPillBadge(fonts, "[R] OVERDRIVE + SALVE PRETE !", Palette::Gold);
+            }
+            if (overdriveBuff > 0.05f) {
+                nextPill();
+                std::snprintf(bBuf, sizeof(bBuf), "OVERDRIVE  %.1fs", overdriveBuff);
+                drawPillBadge(fonts, bBuf, Palette::Amber);
+            } else if (myStreak >= 3) {
+                nextPill();
+                std::snprintf(bBuf, sizeof(bBuf), "SERIE x%d  •  %s", myStreak, myUpgraded ? "ARME+" : "Momentum");
+                drawPillBadge(fonts, bBuf, Palette::Gold);
+            }
+            if (speedBuff > 0.05f) {
+                nextPill();
+                std::snprintf(bBuf, sizeof(bBuf), "VITESSE +45%%  %.1fs", speedBuff);
+                drawPillBadge(fonts, bBuf, Palette::Cyan);
+            }
+            if (staminaBuff > 0.05f) {
+                nextPill();
+                std::snprintf(bBuf, sizeof(bBuf), "STAMINA MAX  %.1fs", staminaBuff);
+                drawPillBadge(fonts, bBuf, Palette::Gold);
+            }
+        }
+        ImGui::End();
+        ImGui::PopStyleVar();
+    }
     const bool carryingOddball = (snap.gameMode == game::GameModeType::Oddball && snap.oddballCarrierId == localId);
-    drawWeaponBarHud(activeWeapon, cdRatio, carryingOddball, grappleActive, width, height, isSolo);
+    drawWeaponBarHud(fonts, activeWeapon, cdRatio, dashCdRatio, meleeCdRatio, glideCdRatio, carryingOddball, myUpgraded, grappleActive, gliding, width, height, isSolo);
 
-    // 4. Final Kill Slow-Mo & Victory Banner
+    // 4. Full Center Scoreboard when holding TAB (or at match end!)
+    if (showFullScoreboard || (snap.matchOver && !snap.slowMoActive)) {
+        ImGui::SetNextWindowPos(ImVec2(static_cast<float>(width) * 0.5f, static_cast<float>(height) * 0.54f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+        ImGui::SetNextWindowSize(ImVec2(720.0f, 0.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowBgAlpha(0.92f);
+        if (ImGui::Begin("##FullScoreboard", nullptr, hudFlags)) {
+            drawCardTopAccent(Palette::Cyan, 3.0f);
+            ImGui::PushFont(fonts.heading);
+            ImGui::TextColored(Palette::TextPrimary, "TABLEAU DES SCORES");
+            ImGui::PopFont();
+            ImGui::SameLine();
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 3.0f);
+            drawPillBadge(fonts, headerInfo.c_str(), Palette::Cyan);
+
+            ImGui::PushFont(fonts.small);
+            ImGui::TextColored(Palette::TextMuted, "Mode : %s   •   Objectif : %d   •   Mutateur : %s",
+                               game::gameModeDisplayName(snap.gameMode),
+                               snap.fragLimit,
+                               game::mutatorDisplayName(snap.activeMutator));
+            ImGui::PopFont();
+            ImGui::Dummy(ImVec2(0.0f, 4.0f));
+
+            if (ImGui::BeginTable("##ScoreTable", 6, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_RowBg | ImGuiTableFlags_PadOuterX)) {
+                ImGui::TableSetupColumn("JOUEUR", ImGuiTableColumnFlags_WidthStretch);
+                ImGui::TableSetupColumn(snap.gameMode == game::GameModeType::Oddball ? "PTS" : "KILLS", ImGuiTableColumnFlags_WidthFixed, 60.0f);
+                ImGui::TableSetupColumn("MORTS", ImGuiTableColumnFlags_WidthFixed, 60.0f);
+                ImGui::TableSetupColumn("K/D", ImGuiTableColumnFlags_WidthFixed, 65.0f);
+                ImGui::TableSetupColumn("SERIE (MAX)", ImGuiTableColumnFlags_WidthFixed, 105.0f);
+                ImGui::TableSetupColumn("PING", ImGuiTableColumnFlags_WidthFixed, 72.0f);
+                ImGui::TableHeadersRow();
+
+                for (const auto* p : sorted) {
+                    ImGui::TableNextRow(0, 28.0f);
+                    ImGui::TableSetColumnIndex(0);
+                    const bool isMe = (p->id == localId);
+                    const bool hasOrb = (snap.gameMode == game::GameModeType::Oddball && snap.oddballCarrierId == p->id);
+                    if (isMe) ImGui::PushFont(fonts.bold);
+                    ImGui::TextColored(
+                        ImVec4(p->color.r, p->color.g, p->color.b, 1.0f),
+                        "%s%s%s%s%s",
+                        p->name.c_str(),
+                        isMe ? "  (Vous)" : "",
+                        p->isBot ? "  [BOT]" : "",
+                        hasOrb ? "  [ORBE]" : "",
+                        p->weaponUpgraded ? "  [FEU]" : ""
+                    );
+                    if (isMe) ImGui::PopFont();
+                    ImGui::TableSetColumnIndex(1);
+                    ImGui::PushFont(fonts.bold);
+                    ImGui::Text("%d", p->kills);
+                    ImGui::PopFont();
+                    ImGui::TableSetColumnIndex(2);
+                    ImGui::TextColored(Palette::TextMuted, "%d", p->deaths);
+                    ImGui::TableSetColumnIndex(3);
+                    const float kd = (p->deaths > 0) ? (static_cast<float>(p->kills) / static_cast<float>(p->deaths)) : static_cast<float>(p->kills);
+                    ImGui::Text("%.2f", kd);
+                    ImGui::TableSetColumnIndex(4);
+                    if (p->currentStreak >= 3) {
+                        ImGui::TextColored(Palette::Gold, "%d (%d)", p->currentStreak, p->bestStreak);
+                    } else {
+                        ImGui::Text("%d (%d)", p->currentStreak, p->bestStreak);
+                    }
+                    ImGui::TableSetColumnIndex(5);
+                    if (p->isBot) {
+                        ImGui::TextColored(Palette::TextMuted, "BOT");
+                    } else {
+                        const ImVec4 pingCol = (p->pingMs < 60) ? Palette::Emerald
+                                             : (p->pingMs < 130 ? Palette::Amber : Palette::Coral);
+                        ImGui::TextColored(pingCol, "%u ms", static_cast<unsigned>(p->pingMs));
+                    }
+                }
+                ImGui::EndTable();
+            }
+        }
+        ImGui::End();
+    }
+
+    // 5. Final Kill Slow-Mo & Cinematic Victory Banner
     if (snap.slowMoActive || snap.matchOver) {
-        ImGui::SetNextWindowPos(ImVec2(static_cast<float>(width) * 0.5f, static_cast<float>(height) * 0.28f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-        ImGui::SetNextWindowSize(ImVec2(460.0f, 0.0f), ImGuiCond_Always);
-        ImGui::SetNextWindowBgAlpha(0.86f);
+        ImGui::SetNextWindowPos(ImVec2(static_cast<float>(width) * 0.5f, static_cast<float>(height) * 0.22f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+        ImGui::SetNextWindowSize(ImVec2(540.0f, 0.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowBgAlpha(0.90f);
         if (ImGui::Begin("##VictoryBanner", nullptr, hudFlags)) {
+            drawCardTopAccent(Palette::Gold, 3.5f);
             if (snap.slowMoActive) {
-                ImGui::TextColored(ImVec4(1.0f, 0.88f, 0.20f, 1.0f), "RALENTI FINAL — VICTOIRE DE %s !", snap.winnerName.c_str());
-                ImGui::Separator();
-                ImGui::TextColored(ImVec4(0.65f, 0.90f, 1.0f, 1.0f), "Action finale au ralenti (0.22x)...");
+                ImGui::PushFont(fonts.title);
+                ImGui::TextColored(Palette::Gold, "RALENTI FINAL");
+                ImGui::PopFont();
+                ImGui::PushFont(fonts.heading);
+                ImGui::TextColored(Palette::TextPrimary, "Victoire de %s !", snap.winnerName.c_str());
+                ImGui::PopFont();
+                ImGui::TextColored(Palette::Cyan, "Bullet-time 0.22x sur l'action decisive...");
             } else {
-                ImGui::TextColored(ImVec4(1.0f, 0.86f, 0.22f, 1.0f), "VICTOIRE DE %s !", snap.winnerName.c_str());
-                ImGui::Separator();
-                ImGui::Text("Nouvelle manche dans %.1f s...", std::max(0.0f, snap.matchRestartTimer));
+                ImGui::PushFont(fonts.title);
+                ImGui::TextColored(Palette::Gold, "VICTOIRE DE %s !", snap.winnerName.c_str());
+                ImGui::PopFont();
+                ImGui::TextColored(Palette::TextMuted, "Nouvelle manche automatique dans %.1f s...", std::max(0.0f, snap.matchRestartTimer));
+                ImGui::ProgressBar(phys3d::clamp(1.0f - snap.matchRestartTimer / 3.0f, 0.0f, 1.0f), ImVec2(-1.0f, 6.0f), "");
             }
         }
         ImGui::End();
@@ -587,7 +1236,7 @@ int main(int argc, char** argv) {
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
-    ImGui::StyleColorsDark();
+    const game::ui::UiFonts uiFonts = game::ui::initArenaUiTheme();
     ImGui_ImplSDL2_InitForOpenGL(window, glCtx);
     ImGui_ImplOpenGL3_Init("#version 330");
 
@@ -611,6 +1260,7 @@ int main(int argc, char** argv) {
     std::uint32_t soloInputTick = 0;
     game::WorldSnapshot soloPrevSnap;
     game::WorldSnapshot soloCurrSnap;
+    TutorialState tutorialState;
 
     game::MapEditor editor;
     game::MultiplayerView mpView;
@@ -655,6 +1305,7 @@ int main(int argc, char** argv) {
     auto startSoloWithMap = [&](const game::MapData& mapData) {
         stopNetworking();
         lanScanner.stop();
+        tutorialState.stop();
         playerName = nameBuf;
         soloSim.setMatchSettings(matchSettings);
         soloSim.loadMap(mapData);
@@ -669,6 +1320,38 @@ int main(int argc, char** argv) {
         mpView.setMap(mapData);
         mode = AppMode::Solo;
         inputManager.setMouseCaptured(true);
+    };
+
+    auto startTutorial = [&]() {
+        stopNetworking();
+        lanScanner.stop();
+        const std::string tutPath = mapsDir + "/tutorial_arena.json";
+        game::MapData m;
+        if (!game::MapSerializer::loadFromFile(tutPath, m)) {
+            m = game::MapSerializer::createTutorialArena();
+        }
+        currentMapPath = tutPath;
+        playerName = nameBuf;
+
+        game::MatchSettings tutSettings;
+        tutSettings.gameMode = game::GameModeType::Deathmatch;
+        tutSettings.scoreLimit = 25;
+        tutSettings.randomMutators = false;
+        tutSettings.initialMutator = game::RoundMutator::None;
+        tutSettings.botCount = 1;
+
+        soloSim.setMatchSettings(tutSettings);
+        soloSim.loadMap(m);
+        soloPlayerId = soloSim.addPlayer(playerName.empty() ? "Recrue" : playerName);
+        soloSim.addBot();
+        soloAccumulator = 0.0f;
+        soloInputTick = 0;
+        soloCurrSnap = soloSim.buildSnapshot();
+        soloPrevSnap = soloCurrSnap;
+        mpView.setMap(m);
+        mode = AppMode::Solo;
+        inputManager.setMouseCaptured(true);
+        tutorialState.start(game::WeaponType::PulseRifle);
     };
 
     auto startSolo = [&](const std::string& mapPath) {
@@ -729,6 +1412,7 @@ int main(int argc, char** argv) {
 
     auto openMainMenu = [&]() {
         stopNetworking();
+        tutorialState.stop();
         mode = AppMode::MainMenu;
         inputManager.setMouseCaptured(false);
         lanScanner.start(game::net::DEFAULT_DISCOVERY_PORT);
@@ -811,136 +1495,273 @@ int main(int argc, char** argv) {
         ImGui_ImplSDL2_NewFrame();
         ImGui::NewFrame();
 
-        // ==================== MAIN MENU ====================
+        // ==================== MAIN MENU (Modern 2-Column Glassmorphism Dashboard) ====================
         if (mode == AppMode::MainMenu) {
+            using namespace game::ui;
             lanScanner.update(frameDt);
-            menuOrbitAngle += frameDt * 0.22f;
+            menuOrbitAngle += frameDt * 0.18f;
             camera.setTargetGravityBasis(phys3d::Quat::identity(), true);
-            camera.setPosition({std::sin(menuOrbitAngle) * 14.0f, 11.0f, std::cos(menuOrbitAngle) * 14.0f});
+            const float orbitR = (selectedMap.name.find("Titan") != std::string::npos) ? 28.0f : 15.0f;
+            const float orbitY = (selectedMap.name.find("Titan") != std::string::npos) ? 20.0f : 11.5f;
+            camera.setPosition({std::sin(menuOrbitAngle) * orbitR, orbitY, std::cos(menuOrbitAngle) * orbitR});
             camera.resetAngles(menuOrbitAngle, -0.35f);
             mpView.updateEffects(frameDt);
             mpView.render(renderer, camera, soloCurrSnap, soloCurrSnap, 1.0f, game::INVALID_PLAYER_ID,
                           input.windowWidth, input.windowHeight);
 
-            ImGui::SetNextWindowPos(ImVec2(input.windowWidth * 0.5f, input.windowHeight * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-            ImGui::SetNextWindowSize(ImVec2(510.0f, 0.0f), ImGuiCond_Always);
-            if (ImGui::Begin("Phys3D Arena — Multijoueur LAN & Gravite", nullptr,
-                             ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse)) {
-                ImGui::InputText("Pseudo", nameBuf, sizeof(nameBuf));
-                ImGui::Separator();
+            drawBackdropVignette(input.windowWidth, input.windowHeight, 0.44f, 0.78f);
 
-                const auto mapFiles = game::MapSerializer::listMapFiles(mapsDir);
-                const std::string curMapLabel = std::filesystem::path(currentMapPath).filename().string();
-                if (ImGui::BeginCombo("Arene (.json)", curMapLabel.c_str())) {
-                    for (const auto& p : mapFiles) {
-                        const std::string fn = std::filesystem::path(p).filename().string();
-                        if (ImGui::Selectable(fn.c_str(), p == currentMapPath)) {
-                            currentMapPath = p;
-                            if (game::MapSerializer::loadFromFile(p, selectedMap)) {
-                                loadMenuPreview(selectedMap);
+            const float dashW = std::min(1080.0f, static_cast<float>(input.windowWidth) - 44.0f);
+            const float dashH = std::min(660.0f, static_cast<float>(input.windowHeight) - 36.0f);
+            ImGui::SetNextWindowPos(ImVec2(input.windowWidth * 0.5f, input.windowHeight * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+            ImGui::SetNextWindowSize(ImVec2(dashW, dashH), ImGuiCond_Always);
+            const ImGuiWindowFlags rootFlags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+                                               ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
+                                               ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar;
+            if (ImGui::Begin("##MainMenuDashboard", nullptr, rootFlags)) {
+                // --- HERO TOP BAR ---
+                ImGui::PushFont(uiFonts.title);
+                ImGui::TextColored(Palette::TextPrimary, "PHYS3D");
+                ImGui::SameLine(0.0f, 10.0f);
+                ImGui::TextColored(Palette::Cyan, "ARENA");
+                ImGui::PopFont();
+
+                ImGui::SameLine(0.0f, 18.0f);
+                ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 9.0f);
+                drawPillBadge(uiFonts, "LAN  •  GRAVITE 3D  •  C++20", Palette::Violet);
+
+                // Profile + IP badge pinned to right of header
+                const float rightBlockW = 365.0f;
+                ImGui::SameLine(std::max(360.0f, dashW - rightBlockW - 24.0f));
+                ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 4.0f);
+                ImGui::SetNextItemWidth(175.0f);
+                ImGui::InputTextWithHint("##PseudoInput", "Votre pseudo...", nameBuf, sizeof(nameBuf));
+                ImGui::SameLine(0.0f, 10.0f);
+                ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 3.0f);
+                const std::string ipBadge = "IP " + hostIpHint;
+                drawPillBadge(uiFonts, ipBadge.c_str(), Palette::Emerald);
+
+                ImGui::Dummy(ImVec2(0.0f, 6.0f));
+
+                const float bodyH = ImGui::GetContentRegionAvail().y - 8.0f;
+                const float leftW = dashW * 0.56f;
+                const float rightW = ImGui::GetContentRegionAvail().x - leftW - 14.0f;
+
+                // --- LEFT GLASS CARD: ARENA SELECTION + MATCH RULES + PLAY ACTIONS ---
+                ImGui::PushStyleColor(ImGuiCol_ChildBg, Palette::BgDeep);
+                if (ImGui::BeginChild("##LeftCard", ImVec2(leftW, bodyH), true, ImGuiWindowFlags_NoScrollbar)) {
+                    drawSectionHeader(uiFonts, "CHOISIR UNE ARENE", Palette::Cyan);
+
+                    const auto mapFiles = game::MapSerializer::listMapFiles(mapsDir);
+                    const float availW = ImGui::GetContentRegionAvail().x;
+                    const int cols = (mapFiles.size() >= 2) ? 2 : 1;
+                    const float cardW = (cols == 2) ? ((availW - 10.0f) * 0.5f) : availW;
+
+                    if (ImGui::BeginChild("##ArenaGrid", ImVec2(availW, std::min(120.0f, bodyH * 0.24f)), false)) {
+                        for (std::size_t i = 0; i < mapFiles.size(); ++i) {
+                            const std::string& p = mapFiles[i];
+                            const std::string stem = std::filesystem::path(p).stem().string();
+                            std::string niceName = stem;
+                            const char* tag = "ARENE CUSTOM (.json)";
+                            ImVec4 tagCol = Palette::Violet;
+                            if (stem == "gravity_cube") {
+                                niceName = "Gravity Cube";
+                                tag = "CUBE 3D • PORTAILS • BIDONS";
+                                tagCol = Palette::Cyan;
+                            } else if (stem == "titan_station") {
+                                niceName = "Titan Skyport";
+                                tag = "GEANTE 96m • PLANEUR & GRAPPIN";
+                                tagCol = Palette::Gold;
+                            } else if (stem == "sandbox") {
+                                niceName = "Sandbox Physique";
+                                tag = "BAC A SABLE • PROPS";
+                                tagCol = Palette::Emerald;
+                            } else if (stem == "tutorial_arena") {
+                                niceName = "Centre Tutoriel";
+                                tag = "PARCOURS • TOUTES MECANIQUES";
+                                tagCol = Palette::Violet;
+                            }
+
+                            if (cols == 2 && (i % 2 == 1)) ImGui::SameLine(0.0f, 10.0f);
+                            const std::string btnId = "##Arena_" + std::to_string(i);
+                            if (arenaCardButton(uiFonts, btnId.c_str(), niceName.c_str(), tag, tagCol, p == currentMapPath, cardW)) {
+                                currentMapPath = p;
+                                if (game::MapSerializer::loadFromFile(p, selectedMap)) {
+                                    loadMenuPreview(selectedMap);
+                                }
                             }
                         }
                     }
-                    ImGui::EndCombo();
-                }
+                    ImGui::EndChild();
 
-                // Match Rules: Mode, Mutators, Training Bots
-                ImGui::Separator();
-                ImGui::TextColored(ImVec4(0.96f, 0.78f, 0.30f, 1.0f), "REGLES DE LA PARTIE (Solo & Host LAN)");
-                int modeIdx = static_cast<int>(matchSettings.gameMode);
-                const char* modeNames[2] = {"Deathmatch FFA", "Patate Chaude (Oddball)"};
-                if (ImGui::Combo("Mode de jeu", &modeIdx, modeNames, 2)) {
-                    matchSettings.gameMode = static_cast<game::GameModeType>(modeIdx);
-                    matchSettings.scoreLimit = (matchSettings.gameMode == game::GameModeType::Oddball) ? 45 : 10;
-                }
+                    ImGui::Dummy(ImVec2(0.0f, 6.0f));
+                    drawSectionHeader(uiFonts, "REGLES DE LA PARTIE", Palette::Amber);
 
-                ImGui::SetNextItemWidth(100.0f);
-                const char* limitLabel = (matchSettings.gameMode == game::GameModeType::Oddball) ? "Pts Orbe" : "Frags";
-                ImGui::InputInt(limitLabel, &matchSettings.scoreLimit, 1, 5);
-                matchSettings.scoreLimit = std::clamp(matchSettings.scoreLimit, 3, 120);
+                    // Mode toggle cards (Deathmatch vs Oddball)
+                    const float modeBtnW = (availW - 10.0f) * 0.5f;
+                    const bool isDM = (matchSettings.gameMode == game::GameModeType::Deathmatch);
+                    if (accentButton(uiFonts, "Deathmatch FFA", ImVec2(modeBtnW, 36.0f), Palette::Cyan, isDM)) {
+                        matchSettings.gameMode = game::GameModeType::Deathmatch;
+                        matchSettings.scoreLimit = 10;
+                    }
+                    ImGui::SameLine(0.0f, 10.0f);
+                    if (accentButton(uiFonts, "Patate Chaude (Orbe)", ImVec2(modeBtnW, 36.0f), Palette::Gold, !isDM)) {
+                        matchSettings.gameMode = game::GameModeType::Oddball;
+                        matchSettings.scoreLimit = 45;
+                    }
 
-                ImGui::SameLine(0.0f, 20.0f);
-                ImGui::SetNextItemWidth(135.0f);
-                ImGui::SliderInt("Bots IA", &matchSettings.botCount, 0, 4);
+                    ImGui::Dummy(ImVec2(0.0f, 4.0f));
+                    ImGui::SetNextItemWidth(105.0f);
+                    const char* limitLabel = isDM ? "Frags" : "Pts Orbe";
+                    ImGui::InputInt(limitLabel, &matchSettings.scoreLimit, 1, 5);
+                    matchSettings.scoreLimit = std::clamp(matchSettings.scoreLimit, 3, 120);
 
-                ImGui::Checkbox("Mutateurs aleatoires a chaque manche", &matchSettings.randomMutators);
-                int mutIdx = static_cast<int>(matchSettings.initialMutator);
-                const char* mutNames[6] = {
-                    "Classique (Aucun)",
-                    "Gravite Lunaire",
-                    "Inversion toutes les 15s",
-                    "Balles Rebondissantes",
-                    "Recul x3 (Rocket Jump!)",
-                    "Grappin Infini"
-                };
-                if (ImGui::Combo(matchSettings.randomMutators ? "Mutateur 1ere manche" : "Mutateur fixe", &mutIdx, mutNames, 6)) {
-                    matchSettings.initialMutator = static_cast<game::RoundMutator>(mutIdx);
-                }
+                    ImGui::SameLine(0.0f, 18.0f);
+                    ImGui::SetNextItemWidth(160.0f);
+                    ImGui::SliderInt("Bots IA", &matchSettings.botCount, 0, 4);
 
-                ImGui::Spacing();
-                if (ImGui::Button("Jouer en Solo (+ Bots)", ImVec2(238, 34))) {
-                    startSolo(currentMapPath);
-                }
-                ImGui::SameLine();
-                if (ImGui::Button("Editeur d'Arenes 3D", ImVec2(242, 34))) {
-                    lanScanner.stop();
-                    game::MapData m;
-                    if (!game::MapSerializer::loadFromFile(currentMapPath, m)) m = selectedMap;
-                    mode = AppMode::Editor;
-                    editor.open(m, currentMapPath, mapsDir);
-                }
+                    ImGui::Checkbox("Mutateurs aleatoires a chaque manche", &matchSettings.randomMutators);
+                    int mutIdx = static_cast<int>(matchSettings.initialMutator);
+                    const char* mutNames[6] = {
+                        "Classique (Aucun)",
+                        "Gravite Lunaire (0.3x)",
+                        "Inversion toutes les 15s",
+                        "Balles Rebondissantes",
+                        "Recul x3 (Rocket Jump !)",
+                        "Grappin Turbo Infini"
+                    };
+                    ImGui::SetNextItemWidth(availW * 0.62f);
+                    if (ImGui::Combo(matchSettings.randomMutators ? "1ere manche" : "Mutateur fixe", &mutIdx, mutNames, 6)) {
+                        matchSettings.initialMutator = static_cast<game::RoundMutator>(mutIdx);
+                    }
 
-                ImGui::Separator();
-                ImGui::TextColored(ImVec4(0.35f, 0.90f, 0.45f, 1.0f), "HEBERGER UNE PARTIE LAN (Drop-in / Drop-out)");
-                ImGui::TextDisabled("IP : %s | Port UDP :", hostIpHint.c_str());
-                ImGui::SameLine();
-                ImGui::SetNextItemWidth(85.0f);
-                ImGui::InputInt("##PortHost", &portInput, 0, 0);
-                portInput = std::clamp(portInput, 1024, 65535);
+                    ImGui::Dummy(ImVec2(0.0f, 10.0f));
+                    drawSectionHeader(uiFonts, "LANCER", Palette::Emerald);
 
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.16f, 0.58f, 0.28f, 1.0f));
-                if (ImGui::Button("Demarrer Serveur LAN (Host)", ImVec2(-1, 34))) {
-                    hasHostPrevSnap = false;
-                    startHost(currentMapPath, static_cast<std::uint16_t>(portInput));
-                }
-                ImGui::PopStyleColor();
+                    // Primary green HOST LAN button + inline port input
+                    const float hostW = availW - 110.0f;
+                    if (accentButton(uiFonts, "HEBERGER UNE PARTIE LAN", ImVec2(hostW, 44.0f), Palette::Emerald, true)) {
+                        hasHostPrevSnap = false;
+                        startHost(currentMapPath, static_cast<std::uint16_t>(portInput));
+                    }
+                    ImGui::SameLine(0.0f, 10.0f);
+                    ImGui::BeginGroup();
+                    ImGui::PushFont(uiFonts.small);
+                    ImGui::TextColored(Palette::TextMuted, "Port UDP");
+                    ImGui::PopFont();
+                    ImGui::SetNextItemWidth(98.0f);
+                    ImGui::InputInt("##PortHost", &portInput, 0, 0);
+                    portInput = std::clamp(portInput, 1024, 65535);
+                    ImGui::EndGroup();
 
-                ImGui::Separator();
-                ImGui::TextColored(ImVec4(0.35f, 0.78f, 1.0f, 1.0f), "REJOINDRE UNE PARTIE LAN");
-                const auto& discovered = lanScanner.servers();
-                if (discovered.empty()) {
-                    ImGui::TextDisabled("Recherche de parties sur le reseau local (UDP :7778)...");
-                } else {
-                    for (const auto& srv : discovered) {
-                        std::ostringstream label;
-                        label << srv.serverName << " [" << srv.mapName << "] ("
-                              << srv.playerCount << "/" << srv.maxPlayers << ") - "
-                              << srv.ip << ":" << srv.port;
-                        if (ImGui::Button(label.str().c_str(), ImVec2(-1, 28))) {
-                            clientMapBound = false;
-                            startJoin(srv.ip, srv.port);
-                        }
+                    ImGui::Dummy(ImVec2(0.0f, 4.0f));
+                    const float thirdW = (availW - 20.0f) / 3.0f;
+                    if (accentButton(uiFonts, "SOLO (+ Bots)", ImVec2(thirdW, 40.0f), Palette::Cyan, false)) {
+                        startSolo(currentMapPath);
+                    }
+                    ImGui::SameLine(0.0f, 10.0f);
+                    if (accentButton(uiFonts, "TUTORIEL", ImVec2(thirdW, 40.0f), Palette::Violet, true)) {
+                        activeWeapon = game::WeaponType::PulseRifle;
+                        startTutorial();
+                    }
+                    ImGui::SameLine(0.0f, 10.0f);
+                    if (accentButton(uiFonts, "EDITEUR 3D", ImVec2(thirdW, 40.0f), Palette::Amber, false)) {
+                        lanScanner.stop();
+                        game::MapData m;
+                        if (!game::MapSerializer::loadFromFile(currentMapPath, m)) m = selectedMap;
+                        mode = AppMode::Editor;
+                        editor.open(m, currentMapPath, mapsDir);
                     }
                 }
+                ImGui::EndChild();
+                ImGui::PopStyleColor();
 
-                ImGui::Spacing();
-                ImGui::SetNextItemWidth(240.0f);
-                ImGui::InputText("IP Directe", ipBuf, sizeof(ipBuf));
-                ImGui::SameLine();
-                if (ImGui::Button("Rejoindre IP", ImVec2(-1, 0))) {
-                    clientMapBound = false;
-                    startJoin(ipBuf, static_cast<std::uint16_t>(portInput));
-                }
+                ImGui::SameLine(0.0f, 14.0f);
 
-                if (!menuError.empty()) {
-                    ImGui::Separator();
-                    ImGui::TextColored(ImVec4(1.0f, 0.3f, 0.3f, 1.0f), "%s", menuError.c_str());
-                }
+                // --- RIGHT GLASS CARD: LAN DISCOVERY + DIRECT IP + CONTROLS CHEAT SHEET ---
+                ImGui::PushStyleColor(ImGuiCol_ChildBg, Palette::BgDeep);
+                if (ImGui::BeginChild("##RightCard", ImVec2(rightW, bodyH), true, ImGuiWindowFlags_NoScrollbar)) {
+                    drawSectionHeader(uiFonts, "REJOINDRE UNE PARTIE LAN", Palette::Cyan);
 
-                ImGui::Separator();
-                if (ImGui::Button("Quitter le jeu", ImVec2(-1, 0))) {
-                    running = false;
+                    const float rAvailW = ImGui::GetContentRegionAvail().x;
+                    const auto& discovered = lanScanner.servers();
+
+                    if (ImGui::BeginChild("##LanList", ImVec2(rAvailW, 138.0f), true)) {
+                        if (discovered.empty()) {
+                            ImGui::Dummy(ImVec2(0.0f, 28.0f));
+                            const int dots = static_cast<int>(menuOrbitAngle * 8.0f) % 4;
+                            std::string scanTxt = "Recherche de parties locales (UDP :7778)" + std::string(dots, '.');
+                            ImGui::PushFont(uiFonts.small);
+                            const ImVec2 ts = ImGui::CalcTextSize(scanTxt.c_str());
+                            ImGui::SetCursorPosX((ImGui::GetContentRegionAvail().x - ts.x) * 0.5f);
+                            ImGui::TextColored(Palette::TextMuted, "%s", scanTxt.c_str());
+                            ImGui::PopFont();
+                        } else {
+                            for (std::size_t i = 0; i < discovered.size(); ++i) {
+                                const auto& srv = discovered[i];
+                                std::ostringstream title, sub;
+                                title << srv.serverName << "   (" << srv.playerCount << "/" << srv.maxPlayers << ")";
+                                sub << srv.mapName << "  •  " << srv.ip << ":" << srv.port;
+                                const std::string id = "##LanSrv_" + std::to_string(i);
+                                if (arenaCardButton(uiFonts, id.c_str(), title.str().c_str(), sub.str().c_str(), Palette::Emerald, false, ImGui::GetContentRegionAvail().x)) {
+                                    clientMapBound = false;
+                                    startJoin(srv.ip, srv.port);
+                                }
+                                ImGui::Dummy(ImVec2(0.0f, 4.0f));
+                            }
+                        }
+                    }
+                    ImGui::EndChild();
+
+                    ImGui::Dummy(ImVec2(0.0f, 6.0f));
+                    ImGui::PushFont(uiFonts.small);
+                    ImGui::TextColored(Palette::TextMuted, "Connexion par IP directe (ideal reseau IUT) :");
+                    ImGui::PopFont();
+                    ImGui::SetNextItemWidth(rAvailW - 138.0f);
+                    ImGui::InputTextWithHint("##DirectIP", "ex: 192.168.1.42", ipBuf, sizeof(ipBuf));
+                    ImGui::SameLine(0.0f, 8.0f);
+                    if (accentButton(uiFonts, "REJOINDRE", ImVec2(130.0f, 34.0f), Palette::Cyan, true)) {
+                        clientMapBound = false;
+                        startJoin(ipBuf, static_cast<std::uint16_t>(portInput));
+                    }
+
+                    if (!menuError.empty()) {
+                        ImGui::Dummy(ImVec2(0.0f, 4.0f));
+                        drawPillBadge(uiFonts, menuError.c_str(), Palette::Coral);
+                    }
+
+                    ImGui::Dummy(ImVec2(0.0f, 12.0f));
+                    drawSectionHeader(uiFonts, "COMMANDES RAPIDES", Palette::Violet);
+
+                    // Clean two-column key pills cheat sheet
+                    auto keyRow = [&](const char* k1, const char* d1, const char* k2, const char* d2) {
+                        ImGui::PushFont(uiFonts.small);
+                        ImGui::TextColored(Palette::Cyan, "%-10s", k1);
+                        ImGui::SameLine(86.0f);
+                        ImGui::TextColored(Palette::TextPrimary, "%s", d1);
+                        ImGui::SameLine(rAvailW * 0.52f);
+                        ImGui::TextColored(Palette::Cyan, "%-9s", k2);
+                        ImGui::SameLine(rAvailW * 0.52f + 78.0f);
+                        ImGui::TextColored(Palette::TextPrimary, "%s", d2);
+                        ImGui::PopFont();
+                    };
+                    keyRow("ZQSD",     "Deplacer",     "1 / 2 / 3", "Armes");
+                    keyRow("Espace",   "Saut/Planeur", "Clic G/D",  "Tir / GravShift");
+                    keyRow("Ctrl",     "Air Dash",     "F / ClicM", "Couteau");
+                    keyRow("A / Q",    "Grappin",      "C / B / G", "Puits / Gravite");
+                    keyRow("R",        "Overdrive x5", "Tab / Esc", "Scores / Pause");
+
+                    // Quit button anchored cleanly at bottom of right card
+                    const float remY = ImGui::GetContentRegionAvail().y;
+                    if (remY > 44.0f) {
+                        ImGui::Dummy(ImVec2(0.0f, remY - 40.0f));
+                    }
+                    if (accentButton(uiFonts, "QUITTER LE JEU", ImVec2(-1.0f, 36.0f), Palette::Coral, false)) {
+                        running = false;
+                    }
                 }
+                ImGui::EndChild();
+                ImGui::PopStyleColor();
             }
             ImGui::End();
         }
@@ -970,6 +1791,9 @@ int main(int argc, char** argv) {
                     soloCurrSnap = soloSim.buildSnapshot();
                 }
                 mpView.updateEffects(frameDt);
+                if (tutorialState.active) {
+                    tutorialState.update(input, soloCurrSnap, soloPlayerId, activeWeapon, frameDt);
+                }
             }
 
             const float alpha = phys3d::clamp(soloAccumulator / game::GameSimulation::FIXED_DT, 0.0f, 1.0f);
@@ -978,15 +1802,20 @@ int main(int argc, char** argv) {
                           input.windowWidth, input.windowHeight);
 
             drawMultiplayerOverlays(
+                uiFonts,
                 soloCurrSnap,
                 mpView,
                 soloPlayerId,
                 activeWeapon,
-                "SOLO | " + soloSim.currentMap().name,
+                tutorialState.active ? "TUTORIEL INTERACTIF" : ("SOLO | " + soloSim.currentMap().name),
                 input.windowWidth,
                 input.windowHeight,
+                input.scoreboardHeld && !pauseMenuOpen,
                 true
             );
+            if (tutorialState.active && !pauseMenuOpen) {
+                drawTutorialOverlay(uiFonts, tutorialState);
+            }
         }
         // ==================== EDITOR MODE ====================
         else if (mode == AppMode::Editor) {
@@ -1027,6 +1856,7 @@ int main(int argc, char** argv) {
                           input.windowWidth, input.windowHeight);
 
             drawMultiplayerOverlays(
+                uiFonts,
                 currSnap,
                 mpView,
                 netServer.localPlayerId(),
@@ -1034,6 +1864,7 @@ int main(int argc, char** argv) {
                 "HOST LAN " + hostIpHint + ":" + std::to_string(netServer.port()),
                 input.windowWidth,
                 input.windowHeight,
+                input.scoreboardHeld && !pauseMenuOpen,
                 false
             );
         }
@@ -1080,6 +1911,7 @@ int main(int argc, char** argv) {
                               input.windowWidth, input.windowHeight);
 
                 drawMultiplayerOverlays(
+                    uiFonts,
                     netClient.currentSnapshot(),
                     mpView,
                     netClient.localPlayerId(),
@@ -1087,6 +1919,7 @@ int main(int argc, char** argv) {
                     "CLIENT LAN | Ping: " + std::to_string(netClient.pingMs()) + " ms (F3: Reseau)",
                     input.windowWidth,
                     input.windowHeight,
+                    input.scoreboardHeld && !pauseMenuOpen,
                     false
                 );
 
@@ -1098,7 +1931,7 @@ int main(int argc, char** argv) {
                     const ImGuiWindowFlags dFlags = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
                                                     ImGuiWindowFlags_NoCollapse |
                                                     (pauseMenuOpen ? 0 : ImGuiWindowFlags_NoInputs);
-                    if (ImGui::Begin("Reseau & Prediction (F3 / Tab)", nullptr, dFlags)) {
+                    if (ImGui::Begin("Reseau & Prediction (F3 / Echap)", nullptr, dFlags)) {
                         const auto& ps = netClient.predictionStats();
                         bool predOn = netClient.isPredictionEnabled();
                         if (ImGui::Checkbox("Prediction Client + Reconciliation", &predOn)) {
@@ -1123,11 +1956,17 @@ int main(int argc, char** argv) {
                     ImGui::End();
                 }
             } else {
+                using namespace game::ui;
                 renderer.beginFrame(input.windowWidth, input.windowHeight, camera);
+                drawBackdropVignette(input.windowWidth, input.windowHeight, 0.55f, 0.85f);
                 ImGui::SetNextWindowPos(ImVec2(input.windowWidth * 0.5f, input.windowHeight * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-                if (ImGui::Begin("Connexion LAN", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse)) {
-                    ImGui::Text("%s", netClient.statusText().c_str());
-                    if (ImGui::Button("Annuler / Retour Menu")) {
+                ImGui::SetNextWindowSize(ImVec2(400.0f, 0.0f), ImGuiCond_Always);
+                if (ImGui::Begin("##ConnectingCard", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove)) {
+                    drawCardTopAccent(Palette::Cyan, 3.0f);
+                    drawSectionHeader(uiFonts, "CONNEXION LAN", Palette::Cyan);
+                    ImGui::TextWrapped("%s", netClient.statusText().c_str());
+                    ImGui::Dummy(ImVec2(0.0f, 10.0f));
+                    if (accentButton(uiFonts, "ANNULER / RETOUR MENU", ImVec2(-1.0f, 38.0f), Palette::Coral, false)) {
                         openMainMenu();
                     }
                 }
@@ -1135,60 +1974,99 @@ int main(int argc, char** argv) {
             }
         }
 
-        // ==================== PAUSE MENU (Tab in Play Modes) ====================
+        // ==================== PAUSE MENU (Escape in Play Modes) ====================
         if (pauseMenuOpen) {
+            using namespace game::ui;
+            drawBackdropVignette(input.windowWidth, input.windowHeight, 0.42f, 0.68f);
             ImGui::SetNextWindowPos(ImVec2(input.windowWidth * 0.5f, input.windowHeight * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-            ImGui::SetNextWindowSize(ImVec2(360.0f, 0.0f), ImGuiCond_Always);
-            if (ImGui::Begin("Menu Pause (Tab)", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse)) {
-                if (ImGui::Button("Reprendre", ImVec2(-1, 32))) {
+            ImGui::SetNextWindowSize(ImVec2(420.0f, 0.0f), ImGuiCond_Always);
+            if (ImGui::Begin("##PauseOverlay", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse)) {
+                drawCardTopAccent(Palette::Cyan, 3.0f);
+                ImGui::PushFont(uiFonts.title);
+                ImGui::TextColored(Palette::TextPrimary, "PAUSE");
+                ImGui::PopFont();
+                ImGui::SameLine();
+                ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 10.0f);
+                drawPillBadge(uiFonts, "ECHAP POUR REPRENDRE", Palette::Cyan);
+
+                ImGui::Dummy(ImVec2(0.0f, 6.0f));
+                if (accentButton(uiFonts, "REPRENDRE LA PARTIE", ImVec2(-1.0f, 42.0f), Palette::Cyan, true)) {
                     inputManager.setMouseCaptured(true);
                 }
 
                 if (mode == AppMode::HostLan) {
-                    ImGui::Separator();
-                    ImGui::TextColored(ImVec4(0.35f, 0.90f, 0.45f, 1.0f), "Serveur actif : %s:%u", hostIpHint.c_str(), netServer.port());
-                    ImGui::Text("Joueurs : %zu (dont %d bots)", netServer.sim().playerCount(), netServer.sim().botCount());
-                    if (ImGui::Button("+ Ajouter un Bot", ImVec2(165, 28))) {
+                    ImGui::Dummy(ImVec2(0.0f, 6.0f));
+                    drawSectionHeader(uiFonts, "SERVEUR LAN ACTIF", Palette::Emerald);
+                    char sBuf[128]{};
+                    std::snprintf(sBuf, sizeof(sBuf), "%s:%u  •  %zu joueurs (%d bots)",
+                                  hostIpHint.c_str(), netServer.port(), netServer.sim().playerCount(), netServer.sim().botCount());
+                    drawPillBadge(uiFonts, sBuf, Palette::Emerald);
+                    ImGui::Dummy(ImVec2(0.0f, 4.0f));
+                    const float bw = (ImGui::GetContentRegionAvail().x - 10.0f) * 0.5f;
+                    if (accentButton(uiFonts, "+ AJOUTER BOT", ImVec2(bw, 34.0f), Palette::Emerald, false)) {
                         netServer.addBot();
                     }
-                    ImGui::SameLine();
-                    if (ImGui::Button("- Retirer un Bot", ImVec2(165, 28))) {
+                    ImGui::SameLine(0.0f, 10.0f);
+                    if (accentButton(uiFonts, "- RETIRER BOT", ImVec2(bw, 34.0f), Palette::Amber, false)) {
                         netServer.removeOneBot();
                     }
                 }
 
                 if (mode == AppMode::Solo) {
-                    ImGui::Separator();
-                    ImGui::Text("Bots actifs : %d", soloSim.botCount());
-                    if (ImGui::Button("+ Ajouter un Bot", ImVec2(165, 28))) {
+                    if (tutorialState.active) {
+                        ImGui::Dummy(ImVec2(0.0f, 6.0f));
+                        drawSectionHeader(uiFonts, "PROGRESSION TUTORIEL", Palette::Violet);
+                        const float bw = (ImGui::GetContentRegionAvail().x - 10.0f) * 0.5f;
+                        if (accentButton(uiFonts, "PASSER L'ETAPE", ImVec2(bw, 34.0f), Palette::Cyan, false)) {
+                            tutorialState.advanceNow(activeWeapon);
+                            inputManager.setMouseCaptured(true);
+                        }
+                        ImGui::SameLine(0.0f, 10.0f);
+                        if (accentButton(uiFonts, "RECOMMENCER", ImVec2(bw, 34.0f), Palette::Violet, false)) {
+                            activeWeapon = game::WeaponType::PulseRifle;
+                            startTutorial();
+                        }
+                    }
+                    ImGui::Dummy(ImVec2(0.0f, 6.0f));
+                    drawSectionHeader(uiFonts, "BOTS & ARENE SOLO", Palette::Amber);
+                    char bBuf[64]{};
+                    std::snprintf(bBuf, sizeof(bBuf), "Bots IA actifs : %d", soloSim.botCount());
+                    drawPillBadge(uiFonts, bBuf, Palette::Amber);
+                    ImGui::Dummy(ImVec2(0.0f, 4.0f));
+                    const float bw = (ImGui::GetContentRegionAvail().x - 10.0f) * 0.5f;
+                    if (accentButton(uiFonts, "+ AJOUTER BOT", ImVec2(bw, 34.0f), Palette::Emerald, false)) {
                         soloSim.addBot();
                         soloCurrSnap = soloSim.buildSnapshot();
                     }
-                    ImGui::SameLine();
-                    if (ImGui::Button("- Retirer un Bot", ImVec2(165, 28))) {
+                    ImGui::SameLine(0.0f, 10.0f);
+                    if (accentButton(uiFonts, "- RETIRER BOT", ImVec2(bw, 34.0f), Palette::Amber, false)) {
                         soloSim.removeOneBot();
                         soloCurrSnap = soloSim.buildSnapshot();
                     }
-                    ImGui::Spacing();
-                    if (ImGui::Button("Ouvrir l'Editeur de Map (F2)", ImVec2(-1, 30))) {
+                    ImGui::Dummy(ImVec2(0.0f, 4.0f));
+                    if (accentButton(uiFonts, "OUVRIR L'EDITEUR 3D (F2)", ImVec2(-1.0f, 36.0f), Palette::Violet, false)) {
                         mode = AppMode::Editor;
                         editor.open(soloSim.currentMap(), currentMapPath, mapsDir);
                     }
-                    ImGui::Separator();
-                    ImGui::TextDisabled("Changer d'arene (Solo) :");
+                    ImGui::Dummy(ImVec2(0.0f, 4.0f));
+                    ImGui::PushFont(uiFonts.small);
+                    ImGui::TextColored(Palette::TextMuted, "Changer d'arene :");
+                    ImGui::PopFont();
                     for (const std::string& path : game::MapSerializer::listMapFiles(mapsDir)) {
-                        const std::string fname = std::filesystem::path(path).filename().string();
-                        if (ImGui::Button(fname.c_str(), ImVec2(-1, 0))) {
+                        const std::string fname = std::filesystem::path(path).stem().string();
+                        if (ImGui::Button(fname.c_str(), ImVec2(-1.0f, 28.0f))) {
                             startSolo(path);
                         }
                     }
                 }
 
-                ImGui::Separator();
-                if (ImGui::Button("Retour au Menu Principal", ImVec2(-1, 30))) {
+                ImGui::Dummy(ImVec2(0.0f, 8.0f));
+                const float fw = (ImGui::GetContentRegionAvail().x - 10.0f) * 0.5f;
+                if (accentButton(uiFonts, "MENU PRINCIPAL", ImVec2(fw, 36.0f), Palette::TextMuted, false)) {
                     openMainMenu();
                 }
-                if (ImGui::Button("Quitter le jeu", ImVec2(-1, 0))) {
+                ImGui::SameLine(0.0f, 10.0f);
+                if (accentButton(uiFonts, "QUITTER", ImVec2(fw, 36.0f), Palette::Coral, false)) {
                     running = false;
                 }
             }

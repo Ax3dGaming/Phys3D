@@ -3065,6 +3065,68 @@
   "groundY": 0.0,
   "hasGroundPlane": true,
   "name": "Titan Skyport (Geante)",
+  "powerups": [
+    {
+      "name": "Bonus_Reacteur_N",
+      "position": [
+        0.0,
+        13.5,
+        -9.5
+      ],
+      "respawnTime": 12.0,
+      "type": "random"
+    },
+    {
+      "name": "Bonus_Reacteur_S",
+      "position": [
+        0.0,
+        13.5,
+        9.5
+      ],
+      "respawnTime": 12.0,
+      "type": "random"
+    },
+    {
+      "name": "Bonus_Vitesse_NW",
+      "position": [
+        -30.0,
+        26.200000762939453,
+        -30.0
+      ],
+      "respawnTime": 16.0,
+      "type": "speed"
+    },
+    {
+      "name": "Bonus_Stamina_SE",
+      "position": [
+        30.0,
+        26.200000762939453,
+        30.0
+      ],
+      "respawnTime": 16.0,
+      "type": "stamina"
+    },
+    {
+      "name": "Bonus_Soin_T2_O",
+      "position": [
+        -10.5,
+        26.0,
+        0.0
+      ],
+      "respawnTime": 14.0,
+      "type": "heal"
+    },
+    {
+      "name": "Bonus_Soin_T2_E",
+      "position": [
+        10.5,
+        26.0,
+        0.0
+      ],
+      "respawnTime": 14.0,
+      "type": "heal"
+    }
+  ],
   "spawnPoints": [
     {
       "gravityDir": [
@@ -3185,6 +3247,104 @@
       ],
       "team": 1,
       "yawDeg": 45.0
+    }
+  ],
+  "teleporters": [
+    {
+      "color": [
+        0.15000000596046448,
+        0.8799999952316284,
+        1.0,
+        0.8999999761581421
+      ],
+      "exitBoost": 1.149999976158142,
+      "id": 1,
+      "minExitSpeed": 14.0,
+      "name": "Portail_Sud_Base",
+      "position": [
+        0.0,
+        2.200000047683716,
+        34.0
+      ],
+      "radius": 1.75,
+      "rotationDeg": [
+        0.0,
+        180.0,
+        0.0
+      ],
+      "targetId": 2
+    },
+    {
+      "color": [
+        1.0,
+        0.5199999809265137,
+        0.14000000059604645,
+        0.8999999761581421
+      ],
+      "exitBoost": 1.149999976158142,
+      "id": 2,
+      "minExitSpeed": 14.0,
+      "name": "Portail_Bastion_NE",
+      "position": [
+        28.0,
+        26.799999237060547,
+        -28.0
+      ],
+      "radius": 1.75,
+      "rotationDeg": [
+        -18.0,
+        -45.0,
+        0.0
+      ],
+      "targetId": 1
+    },
+    {
+      "color": [
+        0.7400000095367432,
+        0.3199999928474426,
+        1.0,
+        0.8999999761581421
+      ],
+      "exitBoost": 1.149999976158142,
+      "id": 3,
+      "minExitSpeed": 14.0,
+      "name": "Portail_Nord_Base",
+      "position": [
+        0.0,
+        2.200000047683716,
+        -34.0
+      ],
+      "radius": 1.75,
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "targetId": 4
+    },
+    {
+      "color": [
+        1.0,
+        0.8600000143051147,
+        0.1599999964237213,
+        0.8999999761581421
+      ],
+      "exitBoost": 1.149999976158142,
+      "id": 4,
+      "minExitSpeed": 14.0,
+      "name": "Portail_Bastion_SW",
+      "position": [
+        -28.0,
+        26.799999237060547,
+        28.0
+      ],
+      "radius": 1.75,
+      "rotationDeg": [
+        -18.0,
+        135.0,
+        0.0
+      ],
+      "targetId": 3
     }
   ],
   "utilityZones": [

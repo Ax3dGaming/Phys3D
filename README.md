@@ -78,10 +78,13 @@ cmake --build jeu-test-3d/build -j$(nproc)
 |---|---|
 | `ZQSD` / `WASD` | Se déplacer |
 | `Souris` | Regarder autour |
-| `Espace` / `Shift` | Sauter / Courir (consomme de la stamina) |
+| `Espace` / `Shift` | Sauter (**maintenir `Espace` en l'air = Planeur** pour voler/planer sans dégâts de chute !) / Courir |
+| `Ctrl gauche` | **Air Dash directionnel** : esquive rapide en plein vol ou au sol (`25` stamina, recharge `0,9 s`) |
 | `A` (AZERTY) / `Q` (QWERTY) | **Grappin physique** : maintenir pour se balancer/tracter (`Espace` pour saut-catapulte !) |
 | `1` / `2` / `3` / Molette | Changer d'arme (**Pulse Rifle** / **Rocket Launcher** à recul propulsif / **Gravity Gun**) |
 | `Clic gauche` | Tirer avec l'arme active (le Gravity Gun inverse la gravité d'un ennemi ou crée un **Puits de Gravité 3s** qui dévie les projectiles !) |
+| `F` / `Clic molette` | **Couteau (Corps à corps)** : coup rapide `55 PV` (**`100 PV` dans le dos !**) + fort recul sur joueurs/objets |
+| `R` | **Killstreak Overdrive** *(débloqué dès 5 kills d'affilée)* : tire une salve de 3 roquettes + `+40 PV` + Overdrive 10 s |
 | `Clic droit` / `V` | **Gravity Shift** : marcher sur le mur / plafond visé (25 stamina) |
 | `C` | **Puits de Gravité (Singularité 3s)** : aspire joueurs/objets et courbe les balles/roquettes adverses |
 | `X` | Réinitialiser sa gravité personnelle |
@@ -90,9 +93,11 @@ cmake --build jeu-test-3d/build -j$(nproc)
 | `4` / `5` / `6` | Faire apparaître un cube / sphère / capsule dynamique (en Solo) |
 | `F2` | Basculer Jeu ↔ Éditeur d'arènes 3D (en Solo) |
 | `F3` | Panneau Réseau & Prédiction / Simulateur de latence (Client LAN) |
-| `Tab` | Menu Pause / **Ajouter ou Retirer des Bots IA** en cours de partie |
+| `Tab` (maintenu) | **Tableau des scores** en temps réel |
+| `Échap` | Menu Pause / **Ajouter ou Retirer des Bots IA** en cours de partie |
 
 ### Modes de jeu & Nouveautés LAN
+- **Tutoriel Interactif (`tutorial_arena.json`)** : bouton **`TUTORIEL`** directement sur le menu principal avec un parcours d'entraînement dédié et un guide pas-à-pas en 9 étapes validées automatiquement (déplacements, Air Dash, Grappin, Planeur, 3 armes & Rocket Jump, Couteau/bidons, Téléporteurs & Bonus, Gravité 3D, Combat & Killstreaks).
 - **Deathmatch FFA** & **Patate Chaude gravitationnel (Oddball)** : porter l'orbe doré fait gagner des points, alterne entre gravité flottante et ultra-lourde, et désactive les armes (grappin toujours actif).
 - **Mutateurs aléatoires à chaque manche** : *Gravité Lunaire*, *Inversion toutes les 15s*, *Balles Rebondissantes*, *Recul x3 (Rocket Jump!)*, *Grappin Infini*.
 - **Objets interactifs & Arènes destructibles** : bidons explosifs rouges (réaction en chaîne), sphères d'acier et caisses lourdes (kills par écrasement lors d'inversion de gravité), murs et ponts destructibles synchronisés en réseau.

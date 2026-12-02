@@ -1262,6 +1262,38 @@
   "groundY": 0.0,
   "hasGroundPlane": true,
   "name": "Gravity Cube Arena",
+  "powerups": [
+    {
+      "name": "Bonus_Centre_Aleatoire",
+      "position": [
+        0.0,
+        1.5,
+        0.0
+      ],
+      "respawnTime": 12.0,
+      "type": "random"
+    },
+    {
+      "name": "Bonus_Vitesse_Nord",
+      "position": [
+        0.0,
+        7.599999904632568,
+        -11.0
+      ],
+      "respawnTime": 16.0,
+      "type": "speed"
+    },
+    {
+      "name": "Bonus_Stamina_Sud",
+      "position": [
+        0.0,
+        7.599999904632568,
+        11.0
+      ],
+      "respawnTime": 16.0,
+      "type": "stamina"
+    }
+  ],
   "spawnPoints": [
     {
       "gravityDir": [
@@ -1322,6 +1354,56 @@
       ],
       "team": 0,
       "yawDeg": 90.0
+    }
+  ],
+  "teleporters": [
+    {
+      "color": [
+        0.15000000596046448,
+        0.8500000238418579,
+        1.0,
+        0.8999999761581421
+      ],
+      "exitBoost": 1.1200000047683716,
+      "id": 1,
+      "minExitSpeed": 11.0,
+      "name": "Portail_Sol_Ouest",
+      "position": [
+        -13.0,
+        2.0,
+        -8.5
+      ],
+      "radius": 1.4500000476837158,
+      "rotationDeg": [
+        0.0,
+        90.0,
+        0.0
+      ],
+      "targetId": 2
+    },
+    {
+      "color": [
+        1.0,
+        0.5199999809265137,
+        0.14000000059604645,
+        0.8999999761581421
+      ],
+      "exitBoost": 1.1200000047683716,
+      "id": 2,
+      "minExitSpeed": 11.0,
+      "name": "Portail_Haut_Est",
+      "position": [
+        12.5,
+        8.199999809265137,
+        8.5
+      ],
+      "radius": 1.4500000476837158,
+      "rotationDeg": [
+        -22.0,
+        -90.0,
+        0.0
+      ],
+      "targetId": 1
     }
   ],
   "utilityZones": [

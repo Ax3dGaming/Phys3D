@@ -80,6 +80,32 @@ struct MapUtilityZone {
     MapColor color{1.0f, 0.52f, 0.10f, 0.52f};
 };
 
+enum class PowerupType : std::uint8_t {
+    Random     = 0, // Tire au sort Soin / Vitesse / Stamina a chaque respawn
+    Heal       = 1, // +55 PV instantane
+    SpeedBoost = 2, // +45% vitesse pendant 8s
+    MaxStamina = 3  // Stamina 100% + regen rapide & dash accelere pendant 8s
+};
+
+struct MapTeleporter {
+    std::string name{"Portail"};
+    std::uint32_t id{1};
+    std::uint32_t targetId{2};
+    phys3d::Vec3 position{0.0f, 1.8f, 0.0f};
+    phys3d::Vec3 rotationDeg{0.0f, 0.0f, 0.0f}; // Local +Z = exit vector direction!
+    float radius{1.45f};
+    float exitBoost{1.08f};
+    float minExitSpeed{9.0f};
+    MapColor color{0.15f, 0.85f, 1.0f, 0.88f};
+};
+
+struct MapPowerupSpawner {
+    std::string name{"Bonus"};
+    phys3d::Vec3 position{0.0f, 1.4f, 0.0f};
+    PowerupType type{PowerupType::Random};
+    float respawnTime{14.0f};
+};
+
 struct MapData {
     int version{1};
     std::string name{"Untitled Arena"};
@@ -93,6 +119,8 @@ struct MapData {
     std::vector<MapBlock> blocks;
     std::vector<MapGravityZone> gravityZones;
     std::vector<MapUtilityZone> utilityZones;
+    std::vector<MapTeleporter> teleporters;
+    std::vector<MapPowerupSpawner> powerups;
 };
 
 [[nodiscard]] inline phys3d::Quat eulerDegToQuat(const phys3d::Vec3& deg) noexcept {
@@ -118,6 +146,7 @@ public:
     static MapData createSandboxArena();
     static MapData createGravityCubeArena();
     static MapData createTitanArena();
+    static MapData createTutorialArena();
 };
 
 } // namespace game

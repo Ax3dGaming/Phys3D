@@ -1,0 +1,1029 @@
+{
+  "blocks": [
+    {
+      "blockHealth": 60.0,
+      "bodyType": "static",
+      "color": [
+        0.2199999988079071,
+        0.2800000011920929,
+        0.36000001430511475,
+        1.0
+      ],
+      "halfExtents": [
+        26.799999237060547,
+        13.0,
+        0.800000011920929
+      ],
+      "halfHeight": 0.6000000238418579,
+      "isDestructible": false,
+      "isExplosive": false,
+      "isTarget": false,
+      "mass": 2.0,
+      "material": {
+        "dynamicFriction": 0.44999998807907104,
+        "restitution": 0.25,
+        "staticFriction": 0.6499999761581421
+      },
+      "name": "Mur_Nord",
+      "position": [
+        0.0,
+        13.0,
+        -28.0
+      ],
+      "radius": 0.5,
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "shape": "box"
+    },
+    {
+      "blockHealth": 60.0,
+      "bodyType": "static",
+      "color": [
+        0.2199999988079071,
+        0.2800000011920929,
+        0.36000001430511475,
+        1.0
+      ],
+      "halfExtents": [
+        26.799999237060547,
+        13.0,
+        0.800000011920929
+      ],
+      "halfHeight": 0.6000000238418579,
+      "isDestructible": false,
+      "isExplosive": false,
+      "isTarget": false,
+      "mass": 2.0,
+      "material": {
+        "dynamicFriction": 0.44999998807907104,
+        "restitution": 0.25,
+        "staticFriction": 0.6499999761581421
+      },
+      "name": "Mur_Sud",
+      "position": [
+        0.0,
+        13.0,
+        28.0
+      ],
+      "radius": 0.5,
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "shape": "box"
+    },
+    {
+      "blockHealth": 60.0,
+      "bodyType": "static",
+      "color": [
+        0.30000001192092896,
+        0.23999999463558197,
+        0.41999998688697815,
+        1.0
+      ],
+      "halfExtents": [
+        0.800000011920929,
+        13.0,
+        28.0
+      ],
+      "halfHeight": 0.6000000238418579,
+      "isDestructible": false,
+      "isExplosive": false,
+      "isTarget": false,
+      "mass": 2.0,
+      "material": {
+        "dynamicFriction": 0.44999998807907104,
+        "restitution": 0.25,
+        "staticFriction": 0.6499999761581421
+      },
+      "name": "Mur_Ouest",
+      "position": [
+        -26.0,
+        13.0,
+        0.0
+      ],
+      "radius": 0.5,
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "shape": "box"
+    },
+    {
+      "blockHealth": 60.0,
+      "bodyType": "static",
+      "color": [
+        0.20000000298023224,
+        0.33000001311302185,
+        0.4399999976158142,
+        1.0
+      ],
+      "halfExtents": [
+        0.800000011920929,
+        13.0,
+        28.0
+      ],
+      "halfHeight": 0.6000000238418579,
+      "isDestructible": false,
+      "isExplosive": false,
+      "isTarget": false,
+      "mass": 2.0,
+      "material": {
+        "dynamicFriction": 0.44999998807907104,
+        "restitution": 0.25,
+        "staticFriction": 0.6499999761581421
+      },
+      "name": "Mur_Est",
+      "position": [
+        26.0,
+        13.0,
+        0.0
+      ],
+      "radius": 0.5,
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "shape": "box"
+    },
+    {
+      "blockHealth": 60.0,
+      "bodyType": "static",
+      "color": [
+        0.2800000011920929,
+        0.3499999940395355,
+        0.4399999976158142,
+        1.0
+      ],
+      "halfExtents": [
+        26.799999237060547,
+        0.800000011920929,
+        28.799999237060547
+      ],
+      "halfHeight": 0.6000000238418579,
+      "isDestructible": false,
+      "isExplosive": false,
+      "isTarget": false,
+      "mass": 2.0,
+      "material": {
+        "dynamicFriction": 0.44999998807907104,
+        "restitution": 0.25,
+        "staticFriction": 0.6499999761581421
+      },
+      "name": "Plafond",
+      "position": [
+        0.0,
+        26.799999237060547,
+        0.0
+      ],
+      "radius": 0.5,
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "shape": "box"
+    },
+    {
+      "blockHealth": 60.0,
+      "bodyType": "static",
+      "color": [
+        0.9200000166893005,
+        0.7200000286102295,
+        0.18000000715255737,
+        1.0
+      ],
+      "halfExtents": [
+        16.0,
+        0.8999999761581421,
+        0.8999999761581421
+      ],
+      "halfHeight": 0.6000000238418579,
+      "isDestructible": false,
+      "isExplosive": false,
+      "isTarget": false,
+      "mass": 2.0,
+      "material": {
+        "dynamicFriction": 0.44999998807907104,
+        "restitution": 0.25,
+        "staticFriction": 0.6499999761581421
+      },
+      "name": "Poutre_Grappin_1",
+      "position": [
+        0.0,
+        12.5,
+        8.0
+      ],
+      "radius": 0.5,
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "shape": "box"
+    },
+    {
+      "blockHealth": 60.0,
+      "bodyType": "static",
+      "color": [
+        0.9200000166893005,
+        0.7200000286102295,
+        0.18000000715255737,
+        1.0
+      ],
+      "halfExtents": [
+        16.0,
+        0.8999999761581421,
+        0.8999999761581421
+      ],
+      "halfHeight": 0.6000000238418579,
+      "isDestructible": false,
+      "isExplosive": false,
+      "isTarget": false,
+      "mass": 2.0,
+      "material": {
+        "dynamicFriction": 0.44999998807907104,
+        "restitution": 0.25,
+        "staticFriction": 0.6499999761581421
+      },
+      "name": "Poutre_Grappin_2",
+      "position": [
+        0.0,
+        15.0,
+        -6.0
+      ],
+      "radius": 0.5,
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "shape": "box"
+    },
+    {
+      "blockHealth": 60.0,
+      "bodyType": "static",
+      "color": [
+        0.3799999952316284,
+        0.46000000834465027,
+        0.5600000023841858,
+        1.0
+      ],
+      "halfExtents": [
+        5.0,
+        0.6000000238418579,
+        5.0
+      ],
+      "halfHeight": 0.6000000238418579,
+      "isDestructible": false,
+      "isExplosive": false,
+      "isTarget": false,
+      "mass": 2.0,
+      "material": {
+        "dynamicFriction": 0.44999998807907104,
+        "restitution": 0.25,
+        "staticFriction": 0.6499999761581421
+      },
+      "name": "Tour_Depart_Planeur",
+      "position": [
+        13.0,
+        9.5,
+        12.0
+      ],
+      "radius": 0.5,
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "shape": "box"
+    },
+    {
+      "blockHealth": 60.0,
+      "bodyType": "static",
+      "color": [
+        0.3799999952316284,
+        0.46000000834465027,
+        0.5600000023841858,
+        1.0
+      ],
+      "halfExtents": [
+        3.0,
+        0.3499999940395355,
+        6.199999809265137
+      ],
+      "halfHeight": 0.6000000238418579,
+      "isDestructible": false,
+      "isExplosive": false,
+      "isTarget": false,
+      "mass": 2.0,
+      "material": {
+        "dynamicFriction": 0.44999998807907104,
+        "restitution": 0.25,
+        "staticFriction": 0.6499999761581421
+      },
+      "name": "Rampe_Tour_Planeur",
+      "position": [
+        13.0,
+        4.599999904632568,
+        20.0
+      ],
+      "radius": 0.5,
+      "rotationDeg": [
+        -35.0,
+        0.0,
+        0.0
+      ],
+      "shape": "box"
+    },
+    {
+      "blockHealth": 60.0,
+      "bodyType": "static",
+      "color": [
+        0.23999999463558197,
+        0.6200000047683716,
+        0.7799999713897705,
+        1.0
+      ],
+      "halfExtents": [
+        6.0,
+        0.6000000238418579,
+        6.0
+      ],
+      "halfHeight": 0.6000000238418579,
+      "isDestructible": false,
+      "isExplosive": false,
+      "isTarget": false,
+      "mass": 2.0,
+      "material": {
+        "dynamicFriction": 0.44999998807907104,
+        "restitution": 0.25,
+        "staticFriction": 0.6499999761581421
+      },
+      "name": "Plateforme_Atterrissage",
+      "position": [
+        13.0,
+        6.0,
+        -12.0
+      ],
+      "radius": 0.5,
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "shape": "box"
+    },
+    {
+      "blockHealth": 45.0,
+      "bodyType": "static",
+      "color": [
+        0.7799999713897705,
+        0.5400000214576721,
+        0.23999999463558197,
+        1.0
+      ],
+      "halfExtents": [
+        2.4000000953674316,
+        1.7999999523162842,
+        0.44999998807907104
+      ],
+      "halfHeight": 0.6000000238418579,
+      "isDestructible": true,
+      "isExplosive": false,
+      "isTarget": false,
+      "mass": 2.0,
+      "material": {
+        "dynamicFriction": 0.44999998807907104,
+        "restitution": 0.25,
+        "staticFriction": 0.6499999761581421
+      },
+      "name": "Mur_Destructible_1",
+      "position": [
+        -4.0,
+        1.7999999523162842,
+        12.0
+      ],
+      "radius": 0.5,
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "shape": "box"
+    },
+    {
+      "blockHealth": 45.0,
+      "bodyType": "static",
+      "color": [
+        0.7799999713897705,
+        0.5400000214576721,
+        0.23999999463558197,
+        1.0
+      ],
+      "halfExtents": [
+        2.4000000953674316,
+        1.7999999523162842,
+        0.44999998807907104
+      ],
+      "halfHeight": 0.6000000238418579,
+      "isDestructible": true,
+      "isExplosive": false,
+      "isTarget": false,
+      "mass": 2.0,
+      "material": {
+        "dynamicFriction": 0.44999998807907104,
+        "restitution": 0.25,
+        "staticFriction": 0.6499999761581421
+      },
+      "name": "Mur_Destructible_2",
+      "position": [
+        4.0,
+        1.7999999523162842,
+        12.0
+      ],
+      "radius": 0.5,
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "shape": "box"
+    },
+    {
+      "blockHealth": 55.0,
+      "bodyType": "kinematic",
+      "color": [
+        0.20000000298023224,
+        0.8199999928474426,
+        0.6200000047683716,
+        1.0
+      ],
+      "halfExtents": [
+        3.799999952316284,
+        0.44999998807907104,
+        2.799999952316284
+      ],
+      "halfHeight": 0.6000000238418579,
+      "isDestructible": false,
+      "isExplosive": false,
+      "isTarget": false,
+      "kinematicVelAmp": [
+        6.5,
+        0.0,
+        0.0
+      ],
+      "kinematicVelFreq": [
+        0.75,
+        0.0,
+        0.0
+      ],
+      "mass": 2.0,
+      "material": {
+        "dynamicFriction": 0.44999998807907104,
+        "restitution": 0.25,
+        "staticFriction": 0.6499999761581421
+      },
+      "name": "Plateforme_Mobile_Tuto",
+      "position": [
+        0.0,
+        5.5,
+        2.0
+      ],
+      "radius": 0.5,
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "shape": "box"
+    },
+    {
+      "blockHealth": 20.0,
+      "bodyType": "dynamic",
+      "color": [
+        0.9399999976158142,
+        0.1599999964237213,
+        0.14000000059604645,
+        1.0
+      ],
+      "halfExtents": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "halfHeight": 0.5,
+      "isDestructible": false,
+      "isExplosive": true,
+      "isTarget": false,
+      "mass": 5.0,
+      "material": {
+        "dynamicFriction": 0.44999998807907104,
+        "restitution": 0.25,
+        "staticFriction": 0.6499999761581421
+      },
+      "name": "Bidon_Tuto_1",
+      "position": [
+        -6.5,
+        1.2000000476837158,
+        11.5
+      ],
+      "radius": 0.4399999976158142,
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "shape": "capsule"
+    },
+    {
+      "blockHealth": 20.0,
+      "bodyType": "dynamic",
+      "color": [
+        0.9399999976158142,
+        0.1599999964237213,
+        0.14000000059604645,
+        1.0
+      ],
+      "halfExtents": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "halfHeight": 0.5,
+      "isDestructible": false,
+      "isExplosive": true,
+      "isTarget": false,
+      "mass": 5.0,
+      "material": {
+        "dynamicFriction": 0.44999998807907104,
+        "restitution": 0.25,
+        "staticFriction": 0.6499999761581421
+      },
+      "name": "Bidon_Tuto_2",
+      "position": [
+        -2.0,
+        1.2000000476837158,
+        8.5
+      ],
+      "radius": 0.4399999976158142,
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "shape": "capsule"
+    },
+    {
+      "blockHealth": 20.0,
+      "bodyType": "dynamic",
+      "color": [
+        0.9399999976158142,
+        0.1599999964237213,
+        0.14000000059604645,
+        1.0
+      ],
+      "halfExtents": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "halfHeight": 0.5,
+      "isDestructible": false,
+      "isExplosive": true,
+      "isTarget": false,
+      "mass": 5.0,
+      "material": {
+        "dynamicFriction": 0.44999998807907104,
+        "restitution": 0.25,
+        "staticFriction": 0.6499999761581421
+      },
+      "name": "Bidon_Tuto_3",
+      "position": [
+        2.0,
+        1.2000000476837158,
+        8.5
+      ],
+      "radius": 0.4399999976158142,
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "shape": "capsule"
+    },
+    {
+      "blockHealth": 20.0,
+      "bodyType": "dynamic",
+      "color": [
+        0.9399999976158142,
+        0.1599999964237213,
+        0.14000000059604645,
+        1.0
+      ],
+      "halfExtents": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "halfHeight": 0.5,
+      "isDestructible": false,
+      "isExplosive": true,
+      "isTarget": false,
+      "mass": 5.0,
+      "material": {
+        "dynamicFriction": 0.44999998807907104,
+        "restitution": 0.25,
+        "staticFriction": 0.6499999761581421
+      },
+      "name": "Bidon_Tuto_4",
+      "position": [
+        6.5,
+        1.2000000476837158,
+        11.5
+      ],
+      "radius": 0.4399999976158142,
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "shape": "capsule"
+    },
+    {
+      "blockHealth": 55.0,
+      "bodyType": "dynamic",
+      "color": [
+        0.2800000011920929,
+        0.33000001311302185,
+        0.4000000059604645,
+        1.0
+      ],
+      "halfExtents": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "halfHeight": 0.6000000238418579,
+      "isDestructible": false,
+      "isExplosive": false,
+      "isTarget": false,
+      "mass": 16.0,
+      "material": {
+        "dynamicFriction": 0.44999998807907104,
+        "restitution": 0.25,
+        "staticFriction": 0.6499999761581421
+      },
+      "name": "Sphere_Acier_Tuto_1",
+      "position": [
+        -14.0,
+        2.5,
+        -4.0
+      ],
+      "radius": 0.8999999761581421,
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "shape": "sphere"
+    },
+    {
+      "blockHealth": 55.0,
+      "bodyType": "dynamic",
+      "color": [
+        0.2800000011920929,
+        0.33000001311302185,
+        0.4000000059604645,
+        1.0
+      ],
+      "halfExtents": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "halfHeight": 0.6000000238418579,
+      "isDestructible": false,
+      "isExplosive": false,
+      "isTarget": false,
+      "mass": 16.0,
+      "material": {
+        "dynamicFriction": 0.44999998807907104,
+        "restitution": 0.25,
+        "staticFriction": 0.6499999761581421
+      },
+      "name": "Sphere_Acier_Tuto_2",
+      "position": [
+        -14.0,
+        2.5,
+        0.5
+      ],
+      "radius": 0.8999999761581421,
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "shape": "sphere"
+    },
+    {
+      "blockHealth": 55.0,
+      "bodyType": "dynamic",
+      "color": [
+        0.2800000011920929,
+        0.33000001311302185,
+        0.4000000059604645,
+        1.0
+      ],
+      "halfExtents": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "halfHeight": 0.6000000238418579,
+      "isDestructible": false,
+      "isExplosive": false,
+      "isTarget": false,
+      "mass": 16.0,
+      "material": {
+        "dynamicFriction": 0.44999998807907104,
+        "restitution": 0.25,
+        "staticFriction": 0.6499999761581421
+      },
+      "name": "Sphere_Acier_Tuto_3",
+      "position": [
+        -14.0,
+        2.5,
+        5.0
+      ],
+      "radius": 0.8999999761581421,
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "shape": "sphere"
+    }
+  ],
+  "defaultGravity": [
+    0.0,
+    -9.8100004196167,
+    0.0
+  ],
+  "gravityZones": [
+    {
+      "color": [
+        0.6499999761581421,
+        0.2800000011920929,
+        0.9599999785423279,
+        0.18000000715255737
+      ],
+      "gravity": [
+        -9.8100004196167,
+        0.0,
+        0.0
+      ],
+      "halfExtents": [
+        3.5,
+        10.0,
+        18.0
+      ],
+      "isSphere": false,
+      "mode": "directional",
+      "name": "Zone_Gravite_Mur_Ouest",
+      "position": [
+        -22.5,
+        12.0,
+        0.0
+      ],
+      "priority": 10,
+      "radialStrength": 18.0,
+      "radius": 5.0,
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": 0.30000001192092896
+    },
+    {
+      "color": [
+        0.18000000715255737,
+        0.8799999952316284,
+        0.9599999785423279,
+        0.1599999964237213
+      ],
+      "gravity": [
+        0.0,
+        9.8100004196167,
+        0.0
+      ],
+      "halfExtents": [
+        4.0,
+        4.0,
+        4.0
+      ],
+      "isSphere": true,
+      "mode": "scale",
+      "name": "Zone_Faible_Gravite",
+      "position": [
+        0.0,
+        9.0,
+        -10.0
+      ],
+      "priority": 12,
+      "radialStrength": 18.0,
+      "radius": 6.0,
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": 0.18000000715255737
+    }
+  ],
+  "groundColor": [
+    0.2800000011920929,
+    0.3400000035762787,
+    0.4000000059604645,
+    1.0
+  ],
+  "groundY": 0.0,
+  "hasGroundPlane": true,
+  "name": "Centre d'Entrainement (Tutoriel)",
+  "powerups": [
+    {
+      "name": "Bonus_Vitesse_Tuto",
+      "position": [
+        -5.0,
+        1.399999976158142,
+        16.5
+      ],
+      "respawnTime": 8.0,
+      "type": "speed"
+    },
+    {
+      "name": "Bonus_Stamina_Tuto",
+      "position": [
+        0.0,
+        1.399999976158142,
+        16.5
+      ],
+      "respawnTime": 8.0,
+      "type": "stamina"
+    },
+    {
+      "name": "Bonus_Soin_Tuto",
+      "position": [
+        5.0,
+        1.399999976158142,
+        16.5
+      ],
+      "respawnTime": 8.0,
+      "type": "heal"
+    }
+  ],
+  "spawnPoints": [
+    {
+      "gravityDir": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "name": "Depart_Tutoriel",
+      "position": [
+        0.0,
+        1.7999999523162842,
+        22.0
+      ],
+      "team": 0,
+      "yawDeg": 0.0
+    },
+    {
+      "gravityDir": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "name": "Stand_Bot",
+      "position": [
+        0.0,
+        1.7999999523162842,
+        -18.0
+      ],
+      "team": 1,
+      "yawDeg": 180.0
+    }
+  ],
+  "teleporters": [
+    {
+      "color": [
+        0.15000000596046448,
+        0.8799999952316284,
+        1.0,
+        0.9200000166893005
+      ],
+      "exitBoost": 1.149999976158142,
+      "id": 1,
+      "minExitSpeed": 12.0,
+      "name": "Portail_Entree",
+      "position": [
+        -10.0,
+        2.0,
+        12.0
+      ],
+      "radius": 1.5499999523162842,
+      "rotationDeg": [
+        0.0,
+        90.0,
+        0.0
+      ],
+      "targetId": 2
+    },
+    {
+      "color": [
+        1.0,
+        0.5199999809265137,
+        0.14000000059604645,
+        0.9200000166893005
+      ],
+      "exitBoost": 1.149999976158142,
+      "id": 2,
+      "minExitSpeed": 12.0,
+      "name": "Portail_Sortie",
+      "position": [
+        13.0,
+        11.800000190734863,
+        10.0
+      ],
+      "radius": 1.5499999523162842,
+      "rotationDeg": [
+        -15.0,
+        180.0,
+        0.0
+      ],
+      "targetId": 1
+    }
+  ],
+  "utilityZones": [
+    {
+      "color": [
+        1.0,
+        0.5199999809265137,
+        0.10000000149011612,
+        0.6000000238418579
+      ],
+      "halfExtents": [
+        2.200000047683716,
+        0.30000001192092896,
+        2.200000047683716
+      ],
+      "impulse": [
+        0.0,
+        19.5,
+        0.0
+      ],
+      "name": "Tremplin_Planeur",
+      "position": [
+        11.0,
+        0.30000001192092896,
+        16.0
+      ],
+      "rate": 0.0,
+      "type": "jump_pad"
+    },
+    {
+      "color": [
+        0.11999999731779099,
+        0.8799999952316284,
+        0.8600000143051147,
+        0.5
+      ],
+      "halfExtents": [
+        2.0,
+        0.25,
+        2.0
+      ],
+      "impulse": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "name": "Soin_Tuto",
+      "position": [
+        -11.0,
+        0.25,
+        16.0
+      ],
+      "rate": 45.0,
+      "type": "heal"
+    }
+  ],
+  "version": 1
+}

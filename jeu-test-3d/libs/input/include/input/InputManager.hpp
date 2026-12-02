@@ -16,6 +16,8 @@ struct FrameInput {
     float moveRight{0.0f};
     bool sprint{false};
     bool jumpPressed{false};
+    bool jumpHeld{false};
+    bool dashPressed{false};
     bool grappleHeld{false};
 
     // Mouse look delta (filtered against Wayland/Hyprland warp spikes)
@@ -25,6 +27,9 @@ struct FrameInput {
     // One-shot & held actions
     bool shootPressed{false};
     bool shootHeld{false};
+    bool meleePressed{false};
+    bool killstreakPressed{false};
+    bool scoreboardHeld{false};
     bool raycastPushPressed{false};
     // Weapon selection (1/2/3 + numpad + mouse wheel)
     int weaponSelect{0}; // 0 = no change, 1 = Pulse, 2 = Rocket, 3 = GravityGun

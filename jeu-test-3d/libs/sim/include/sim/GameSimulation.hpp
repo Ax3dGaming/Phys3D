@@ -33,7 +33,11 @@ enum InputButtons : std::uint16_t {
     BTN_GRAVITY_VORTEX = 1u << 7,
     BTN_INVERT_GLOBAL  = 1u << 8,
     BTN_TOGGLE_LOW_G   = 1u << 9,
-    BTN_GRAPPLE        = 1u << 10
+    BTN_GRAPPLE        = 1u << 10,
+    BTN_AIR_DASH       = 1u << 11,
+    BTN_MELEE          = 1u << 12,
+    BTN_KILLSTREAK     = 1u << 13,
+    BTN_GLIDE          = 1u << 14
 };
 
 enum class WeaponType : std::uint8_t {
@@ -96,11 +100,23 @@ struct PlayerNetState {
     bool alive{true};
     bool exhausted{false};
     bool grappleActive{false};
+    bool gliding{false};
     phys3d::Vec3 grappleAnchor{0.0f, 0.0f, 0.0f};
     WeaponType weapon{WeaponType::PulseRifle};
     float weaponCooldownRatio{0.0f};
+    float dashCooldownRatio{0.0f};
+    float meleeCooldownRatio{0.0f};
+    float glideCooldownRatio{0.0f};
+    float speedBoostTimer{0.0f};
+    float staminaBoostTimer{0.0f};
+    float overdriveTimer{0.0f};
     int kills{0}; // Frags in Deathmatch, or Oddball points in Oddball mode
     int deaths{0};
+    int currentStreak{0};
+    int bestStreak{0};
+    std::uint16_t pingMs{0};
+    bool weaponUpgraded{false};
+    bool killstreakReady{false};
     MapColor color{0.2f, 0.6f, 0.95f, 1.0f};
 };
 
@@ -128,11 +144,20 @@ struct GravityZoneNetState {
     MapColor color{0.62f, 0.24f, 0.95f, 0.18f};
 };
 
+struct PowerupNetState {
+    std::uint32_t id{0};
+    phys3d::Vec3 position{0.0f, 1.4f, 0.0f};
+    PowerupType activeType{PowerupType::Heal};
+    bool available{true};
+    float respawnTimer{0.0f};
+};
+
 enum class SimEventType : std::uint8_t {
     Laser      = 0,
     Explosion  = 1,
     HitConfirm = 2,
-    KillFeed   = 3
+    KillFeed   = 3,
+    Teleport   = 4
 };
 
 struct SimEvent {
@@ -170,6 +195,7 @@ struct WorldSnapshot {
     std::vector<PlayerNetState> players;
     std::vector<DynamicBodyNetState> bodies;
     std::vector<GravityZoneNetState> gravityZones;
+    std::vector<PowerupNetState> powerups;
 };
 
 /// Headless authoritative multi-player physics & gameplay simulation (zero OpenGL/SDL/ENet dependency).
@@ -177,6 +203,10 @@ class GameSimulation {
 public:
     static constexpr float FIXED_DT = 1.0f / 60.0f;
     static constexpr float GLOBAL_GRAVITY_COOLDOWN = 8.0f;
+    static constexpr float AIR_DASH_COOLDOWN = 0.90f;
+    static constexpr float AIR_DASH_STAMINA_COST = 25.0f;
+    static constexpr float MELEE_COOLDOWN = 0.45f;
+    static constexpr float GLIDE_COOLDOWN = 4.0f;
 
     void setMatchSettings(const MatchSettings& settings);
     [[nodiscard]] const MatchSettings& matchSettings() const noexcept { return m_settings; }
@@ -193,6 +223,7 @@ public:
     [[nodiscard]] int botCount() const noexcept;
 
     void submitInput(PlayerId id, const PlayerInputCmd& cmd);
+    void setPlayerPing(PlayerId id, std::uint16_t pingMs) noexcept;
     void spawnSandboxProp(PlayerId requester, phys3d::ShapeType shape);
 
     void stepTick(float fixedDt = FIXED_DT);
@@ -219,6 +250,12 @@ private:
         MapColor color{0.2f, 0.6f, 0.95f, 1.0f};
         int kills{0};
         int deaths{0};
+        int currentStreak{0};
+        int bestStreak{0};
+        std::uint16_t pingMs{0};
+        bool weaponUpgraded{false};
+        bool killstreakReady{false};
+        float overdriveTimer{0.0f};
         float oddballScoreAccum{0.0f};
 
         bool wasGrounded{true};
@@ -228,9 +265,15 @@ private:
         float shootCooldown{0.0f};
         float shootCooldownMax{0.22f};
         float pushCooldown{0.0f};
+        float dashCooldown{0.0f};
+        float meleeCooldown{0.0f};
+        float glideCooldown{0.0f};
+        float speedBoostTimer{0.0f};
+        float staminaBoostTimer{0.0f};
 
-        // Grappling Hook state
+        // Grappling Hook & Glider (Planeur) state
         bool grappleActive{false};
+        bool gliding{false};
         phys3d::Vec3 grappleAnchor{0.0f, 0.0f, 0.0f};
         phys3d::BodyId grappleTargetBody{phys3d::INVALID_BODY_ID};
         phys3d::Vec3 grappleLocalOffset{0.0f, 0.0f, 0.0f};
@@ -299,9 +342,22 @@ private:
         const char* cause{"Rocket"};
     };
 
+    struct PowerupRecord {
+        std::uint32_t id{0};
+        phys3d::Vec3 position{0.0f, 1.4f, 0.0f};
+        PowerupType configuredType{PowerupType::Random};
+        PowerupType activeType{PowerupType::Heal};
+        float respawnDuration{14.0f};
+        float respawnTimer{0.0f};
+        bool available{true};
+    };
+
     void setupCallbacks();
     void updateGlobalGravity();
     void pickRoundMutator(bool isNewRound);
+    PowerupType rollPowerupType(PowerupType configured);
+    void updatePowerups(float simDt);
+    void updateTeleporters(float simDt);
     void spawnOddballOrb(const phys3d::Vec3& pos, const phys3d::Vec3& vel = phys3d::Vec3::zero());
     void dropOddballFrom(PlayerRecord& carrier);
     void updateOddball(float simDt);
@@ -311,6 +367,9 @@ private:
     phys3d::Vec3 playerEyePos(const PlayerRecord& p) const;
     phys3d::Vec3 playerAimDir(const PlayerRecord& p) const;
     void applyRecoil(PlayerRecord& shooter, float baseImpulse);
+    void doAirDash(PlayerRecord& p, phys3d::RigidBody& body, const phys3d::Vec3& moveDir, bool isMoving, bool grounded);
+    void doMeleeAttack(PlayerRecord& shooter);
+    void activateKillstreak(PlayerRecord& shooter);
     void updateGrapple(PlayerRecord& p, phys3d::RigidBody& body, bool grappleHeld, bool jumpPressed, float simDt);
     void damageObject(phys3d::BodyId bodyId, float amount, PlayerId attacker);
     void damagePlayer(PlayerRecord& victim, float amount, PlayerId attacker, const char* cause, bool bypassCooldown);
@@ -366,6 +425,8 @@ private:
     std::vector<KinematicRecord> m_kinematics;
     std::unordered_map<phys3d::BodyId, UtilityRecord> m_utilityZones;
     std::unordered_map<std::uint32_t, MapColor> m_gravityZoneColors;
+    std::vector<PowerupRecord> m_powerups;
+    std::unordered_map<phys3d::BodyId, float> m_teleportCooldowns;
 
     std::vector<PendingJump> m_pendingJumps;
     std::vector<PendingDetonation> m_pendingDetonations;

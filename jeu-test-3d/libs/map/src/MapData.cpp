@@ -184,6 +184,37 @@ std::string MapSerializer::toJsonString(const MapData& map, int indent) {
     }
     root["utilityZones"] = std::move(uzones);
 
+    json tps = json::array();
+    for (const auto& tp : map.teleporters) {
+        tps.push_back({
+            {"name", tp.name},
+            {"id", tp.id},
+            {"targetId", tp.targetId},
+            {"position", vec3ToJson(tp.position)},
+            {"rotationDeg", vec3ToJson(tp.rotationDeg)},
+            {"radius", tp.radius},
+            {"exitBoost", tp.exitBoost},
+            {"minExitSpeed", tp.minExitSpeed},
+            {"color", colorToJson(tp.color)}
+        });
+    }
+    root["teleporters"] = std::move(tps);
+
+    json pus = json::array();
+    for (const auto& pu : map.powerups) {
+        const char* tStr = (pu.type == PowerupType::Heal) ? "heal"
+                         : (pu.type == PowerupType::SpeedBoost) ? "speed"
+                         : (pu.type == PowerupType::MaxStamina) ? "stamina"
+                         : "random";
+        pus.push_back({
+            {"name", pu.name},
+            {"position", vec3ToJson(pu.position)},
+            {"type", tStr},
+            {"respawnTime", pu.respawnTime}
+        });
+    }
+    root["powerups"] = std::move(pus);
+
     return root.dump(indent);
 }
 
@@ -284,6 +315,39 @@ bool MapSerializer::fromJsonString(const std::string& jsonStr, MapData& outMap, 
                     u.color = jsonToColor(ju["color"], u.color);
                 }
                 map.utilityZones.push_back(std::move(u));
+            }
+        }
+
+        if (root.contains("teleporters") && root["teleporters"].is_array()) {
+            for (const auto& jt : root["teleporters"]) {
+                MapTeleporter tp;
+                tp.name = jt.value("name", std::string("Portail"));
+                tp.id = jt.value("id", 1u);
+                tp.targetId = jt.value("targetId", 2u);
+                tp.position = jsonToVec3(jt.value("position", json::array()), {0.0f, 1.8f, 0.0f});
+                tp.rotationDeg = jsonToVec3(jt.value("rotationDeg", json::array()));
+                tp.radius = jt.value("radius", 1.45f);
+                tp.exitBoost = jt.value("exitBoost", 1.08f);
+                tp.minExitSpeed = jt.value("minExitSpeed", 9.0f);
+                if (jt.contains("color")) {
+                    tp.color = jsonToColor(jt["color"], tp.color);
+                }
+                map.teleporters.push_back(std::move(tp));
+            }
+        }
+
+        if (root.contains("powerups") && root["powerups"].is_array()) {
+            for (const auto& jp : root["powerups"]) {
+                MapPowerupSpawner pu;
+                pu.name = jp.value("name", std::string("Bonus"));
+                pu.position = jsonToVec3(jp.value("position", json::array()), {0.0f, 1.4f, 0.0f});
+                const std::string tStr = jp.value("type", std::string("random"));
+                if (tStr == "heal") pu.type = PowerupType::Heal;
+                else if (tStr == "speed") pu.type = PowerupType::SpeedBoost;
+                else if (tStr == "stamina") pu.type = PowerupType::MaxStamina;
+                else pu.type = PowerupType::Random;
+                pu.respawnTime = jp.value("respawnTime", 14.0f);
+                map.powerups.push_back(std::move(pu));
             }
         }
 
@@ -761,6 +825,15 @@ MapData MapSerializer::createGravityCubeArena() {
     map.utilityZones.push_back({"Soin_Ouest",    UtilityZoneType::Heal,    {-11.0f, 0.22f, 0.0f}, {1.5f, 0.22f, 1.5f}, Vec3::zero(), 35.0f, {0.12f, 0.88f, 0.86f, 0.48f}});
     map.utilityZones.push_back({"Soin_Est",      UtilityZoneType::Heal,    { 11.0f, 0.22f, 0.0f}, {1.5f, 0.22f, 1.5f}, Vec3::zero(), 35.0f, {0.12f, 0.88f, 0.86f, 0.48f}});
 
+    // Bidirectional Momentum-Preserving Teleporters (Ground West <-> High Balcony East angled toward center!)
+    map.teleporters.push_back({"Portail_Sol_Ouest", 1, 2, {-13.0f, 2.0f, -8.5f}, {  0.0f,  90.0f, 0.0f}, 1.45f, 1.12f, 11.0f, {0.15f, 0.85f, 1.0f, 0.90f}});
+    map.teleporters.push_back({"Portail_Haut_Est",  2, 1, { 12.5f, 8.2f,  8.5f}, {-22.0f, -90.0f, 0.0f}, 1.45f, 1.12f, 11.0f, {1.00f, 0.52f, 0.14f, 0.90f}});
+
+    // Server-managed Power-up Spawners
+    map.powerups.push_back({"Bonus_Centre_Aleatoire", { 0.0f, 1.5f,  0.0f}, PowerupType::Random,     12.0f});
+    map.powerups.push_back({"Bonus_Vitesse_Nord",     { 0.0f, 7.6f, -11.0f}, PowerupType::SpeedBoost, 16.0f});
+    map.powerups.push_back({"Bonus_Stamina_Sud",      { 0.0f, 7.6f,  11.0f}, PowerupType::MaxStamina, 16.0f});
+
     return map;
 }
 
@@ -1028,6 +1101,170 @@ MapData MapSerializer::createTitanArena() {
     map.utilityZones.push_back({"Soin_Est",   UtilityZoneType::Heal, { 32.0f, 0.25f,   0.0f}, {2.2f, 0.25f, 2.2f}, Vec3::zero(), 40.0f, {0.12f, 0.88f, 0.86f, 0.48f}});
 
     map.utilityZones.push_back({"Fosse_Reacteur", UtilityZoneType::Hazard, {0.0f, 0.25f, 0.0f}, {6.8f, 0.25f, 6.8f}, Vec3::zero(), 38.0f, {0.96f, 0.22f, 0.12f, 0.52f}});
+
+    // 10. Two Long-Range Momentum-Preserving Teleporter Pairs (Ground Bases <-> Upper Bastion Sniper Decks!)
+    map.teleporters.push_back({"Portail_Sud_Base",    1, 2, {  0.0f,  2.2f,  34.0f}, {  0.0f, 180.0f, 0.0f}, 1.75f, 1.15f, 14.0f, {0.15f, 0.88f, 1.0f, 0.90f}});
+    map.teleporters.push_back({"Portail_Bastion_NE",  2, 1, { 28.0f, 26.8f, -28.0f}, {-18.0f, -45.0f, 0.0f}, 1.75f, 1.15f, 14.0f, {1.00f, 0.52f, 0.14f, 0.90f}});
+    map.teleporters.push_back({"Portail_Nord_Base",   3, 4, {  0.0f,  2.2f, -34.0f}, {  0.0f,   0.0f, 0.0f}, 1.75f, 1.15f, 14.0f, {0.74f, 0.32f, 1.0f, 0.90f}});
+    map.teleporters.push_back({"Portail_Bastion_SW",  4, 3, {-28.0f, 26.8f,  28.0f}, {-18.0f, 135.0f, 0.0f}, 1.75f, 1.15f, 14.0f, {1.00f, 0.86f, 0.16f, 0.90f}});
+
+    // 11. Six Server-Managed Power-up Spawners across Reactors & Bastions
+    map.powerups.push_back({"Bonus_Reacteur_N",  {  0.0f, 13.5f,  -9.5f}, PowerupType::Random,     12.0f});
+    map.powerups.push_back({"Bonus_Reacteur_S",  {  0.0f, 13.5f,   9.5f}, PowerupType::Random,     12.0f});
+    map.powerups.push_back({"Bonus_Vitesse_NW",  {-30.0f, 26.2f, -30.0f}, PowerupType::SpeedBoost, 16.0f});
+    map.powerups.push_back({"Bonus_Stamina_SE",  { 30.0f, 26.2f,  30.0f}, PowerupType::MaxStamina, 16.0f});
+    map.powerups.push_back({"Bonus_Soin_T2_O",   {-10.5f, 26.0f,   0.0f}, PowerupType::Heal,       14.0f});
+    map.powerups.push_back({"Bonus_Soin_T2_E",   { 10.5f, 26.0f,   0.0f}, PowerupType::Heal,       14.0f});
+
+    return map;
+}
+
+MapData MapSerializer::createTutorialArena() {
+    MapData map;
+    map.name = "Centre d'Entrainement (Tutoriel)";
+    map.defaultGravity = {0.0f, -9.81f, 0.0f};
+    map.hasGroundPlane = true;
+    map.groundY = 0.0f;
+    map.groundColor = {0.28f, 0.34f, 0.40f, 1.0f};
+
+    // Player spawns at South end facing North (-Z) toward all clearly arranged training stations!
+    map.spawnPoints.push_back({"Depart_Tutoriel", {0.0f, 1.8f, 22.0f},   0.0f, {0.0f, -1.0f, 0.0f}, 0});
+    map.spawnPoints.push_back({"Stand_Bot",       {0.0f, 1.8f, -18.0f}, 180.0f, {0.0f, -1.0f, 0.0f}, 1});
+
+    const float halfX = 26.0f;
+    const float halfZ = 28.0f;
+    const float height = 26.0f;
+    const float hh = height * 0.5f;
+    const float t = 0.8f;
+
+    auto addBox = [&](const std::string& n, Vec3 pos, Vec3 ext, Vec3 rotDeg, MapColor col,
+                      bool destructible = false, float hp = 60.0f) {
+        MapBlock b;
+        b.name = n;
+        b.shape = ShapeType::Box;
+        b.bodyType = BodyType::Static;
+        b.position = pos;
+        b.rotationDeg = rotDeg;
+        b.halfExtents = ext;
+        b.material = Material{0.25f, 0.65f, 0.45f};
+        b.color = col;
+        b.isDestructible = destructible;
+        b.blockHealth = hp;
+        map.blocks.push_back(std::move(b));
+    };
+
+    const MapColor wallNS   {0.22f, 0.28f, 0.36f, 1.0f};
+    const MapColor wallWest {0.30f, 0.24f, 0.42f, 1.0f}; // Violet wall for Wall-Gravity practice!
+    const MapColor wallEast {0.20f, 0.33f, 0.44f, 1.0f};
+    const MapColor ceilCol  {0.28f, 0.35f, 0.44f, 1.0f};
+    const MapColor goldBeam {0.92f, 0.72f, 0.18f, 1.0f};
+    const MapColor deckCol  {0.38f, 0.46f, 0.56f, 1.0f};
+    const MapColor destrCol {0.78f, 0.54f, 0.24f, 1.0f};
+
+    // 1. Bright Enclosed Training Hall (52 x 26 x 56 m)
+    addBox("Mur_Nord",   {0.0f, hh, -halfZ}, {halfX + t, hh, t}, Vec3::zero(), wallNS);
+    addBox("Mur_Sud",    {0.0f, hh,  halfZ}, {halfX + t, hh, t}, Vec3::zero(), wallNS);
+    addBox("Mur_Ouest",  {-halfX, hh, 0.0f}, {t, hh, halfZ},     Vec3::zero(), wallWest);
+    addBox("Mur_Est",    { halfX, hh, 0.0f}, {t, hh, halfZ},     Vec3::zero(), wallEast);
+    addBox("Plafond",    {0.0f, height + t, 0.0f}, {halfX + t, t, halfZ + t}, Vec3::zero(), ceilCol);
+
+    // 2. High Golden Grapple Sky-Beams right ahead (easy to spot & swing on!)
+    addBox("Poutre_Grappin_1", {0.0f, 12.5f,  8.0f}, {16.0f, 0.9f, 0.9f}, Vec3::zero(), goldBeam);
+    addBox("Poutre_Grappin_2", {0.0f, 15.0f, -6.0f}, {16.0f, 0.9f, 0.9f}, Vec3::zero(), goldBeam);
+
+    // 3. Elevated Glider Landing & Launch Decks
+    addBox("Tour_Depart_Planeur", { 13.0f, 9.5f, 12.0f}, {5.0f, 0.6f, 5.0f}, Vec3::zero(), deckCol);
+    addBox("Rampe_Tour_Planeur",  { 13.0f, 4.6f, 20.0f}, {3.0f, 0.35f, 6.2f}, {-35.0f, 0.0f, 0.0f}, deckCol);
+    addBox("Plateforme_Atterrissage", {13.0f, 6.0f, -12.0f}, {6.0f, 0.6f, 6.0f}, Vec3::zero(), {0.24f, 0.62f, 0.78f, 1.0f});
+
+    // 4. Destructible Target Walls & Shooting Range Cover
+    addBox("Mur_Destructible_1", {-4.0f, 1.8f, 12.0f}, {2.4f, 1.8f, 0.45f}, Vec3::zero(), destrCol, true, 45.0f);
+    addBox("Mur_Destructible_2", { 4.0f, 1.8f, 12.0f}, {2.4f, 1.8f, 0.45f}, Vec3::zero(), destrCol, true, 45.0f);
+
+    // 5. Moving Kinematic Platform to practice riding & shooting on the move
+    {
+        MapBlock plat;
+        plat.name = "Plateforme_Mobile_Tuto";
+        plat.shape = ShapeType::Box;
+        plat.bodyType = BodyType::Kinematic;
+        plat.position = {0.0f, 5.5f, 2.0f};
+        plat.halfExtents = {3.8f, 0.45f, 2.8f};
+        plat.kinematicVelAmp = {6.5f, 0.0f, 0.0f};
+        plat.kinematicVelFreq = {0.75f, 0.0f, 0.0f};
+        plat.color = {0.20f, 0.82f, 0.62f, 1.0f};
+        map.blocks.push_back(std::move(plat));
+    }
+
+    // 6. Explosive Red Barrels (for Knife / Pulse / Rocket chain reactions)
+    const Vec3 barrels[4] = {
+        {-6.5f, 1.2f, 11.5f}, {-2.0f, 1.2f, 8.5f},
+        { 2.0f, 1.2f,  8.5f}, { 6.5f, 1.2f, 11.5f}
+    };
+    for (int i = 0; i < 4; ++i) {
+        MapBlock b;
+        b.name = "Bidon_Tuto_" + std::to_string(i + 1);
+        b.shape = ShapeType::Capsule;
+        b.bodyType = BodyType::Dynamic;
+        b.position = barrels[i];
+        b.radius = 0.44f;
+        b.halfHeight = 0.50f;
+        b.mass = 5.0f;
+        b.isExplosive = true;
+        b.blockHealth = 20.0f;
+        b.color = {0.94f, 0.16f, 0.14f, 1.0f};
+        map.blocks.push_back(std::move(b));
+    }
+
+    // Heavy Steel Crush Spheres & Crates for Gravity Inversion demo
+    for (int i = 0; i < 3; ++i) {
+        MapBlock sp;
+        sp.name = "Sphere_Acier_Tuto_" + std::to_string(i + 1);
+        sp.shape = ShapeType::Sphere;
+        sp.bodyType = BodyType::Dynamic;
+        sp.position = {-14.0f, 2.5f, -4.0f + static_cast<float>(i) * 4.5f};
+        sp.radius = 0.90f;
+        sp.mass = 16.0f;
+        sp.color = {0.28f, 0.33f, 0.40f, 1.0f};
+        map.blocks.push_back(std::move(sp));
+    }
+
+    // 7. Wall Gravity Zone on West Wall + Central Low-G Zone
+    {
+        MapGravityZone wallZ;
+        wallZ.name = "Zone_Gravite_Mur_Ouest";
+        wallZ.isSphere = false;
+        wallZ.position = {-22.5f, 12.0f, 0.0f};
+        wallZ.halfExtents = {3.5f, 10.0f, 18.0f};
+        wallZ.mode = GravityZoneMode::Directional;
+        wallZ.gravity = {-9.81f, 0.0f, 0.0f};
+        wallZ.priority = 10;
+        wallZ.color = {0.65f, 0.28f, 0.96f, 0.18f};
+        map.gravityZones.push_back(std::move(wallZ));
+
+        MapGravityZone lowG;
+        lowG.name = "Zone_Faible_Gravite";
+        lowG.isSphere = true;
+        lowG.position = {0.0f, 9.0f, -10.0f};
+        lowG.radius = 6.0f;
+        lowG.mode = GravityZoneMode::Scale;
+        lowG.scale = 0.18f;
+        lowG.priority = 12;
+        lowG.color = {0.18f, 0.88f, 0.96f, 0.16f};
+        map.gravityZones.push_back(std::move(lowG));
+    }
+
+    // 8. Jump Pad (to launch high & test Glider!) + Heal Pad
+    map.utilityZones.push_back({"Tremplin_Planeur", UtilityZoneType::JumpPad, {11.0f, 0.3f, 16.0f}, {2.2f, 0.3f, 2.2f}, {0.0f, 19.5f, 0.0f}, 0.0f, {1.0f, 0.52f, 0.10f, 0.60f}});
+    map.utilityZones.push_back({"Soin_Tuto",        UtilityZoneType::Heal,    {-11.0f, 0.25f, 16.0f}, {2.0f, 0.25f, 2.0f}, Vec3::zero(), 45.0f, {0.12f, 0.88f, 0.86f, 0.50f}});
+
+    // 9. Teleporter Pair (Cyan on ground left -> Orange on elevated deck right, angled toward center!)
+    map.teleporters.push_back({"Portail_Entree", 1, 2, {-10.0f, 2.0f, 12.0f}, {  0.0f,  90.0f, 0.0f}, 1.55f, 1.15f, 12.0f, {0.15f, 0.88f, 1.0f, 0.92f}});
+    map.teleporters.push_back({"Portail_Sortie", 2, 1, { 13.0f, 11.8f, 10.0f}, {-15.0f, 180.0f, 0.0f}, 1.55f, 1.15f, 12.0f, {1.00f, 0.52f, 0.14f, 0.92f}});
+
+    // 10. All 3 Power-ups lined up clearly in front of the player
+    map.powerups.push_back({"Bonus_Vitesse_Tuto", {-5.0f, 1.4f, 16.5f}, PowerupType::SpeedBoost, 8.0f});
+    map.powerups.push_back({"Bonus_Stamina_Tuto", { 0.0f, 1.4f, 16.5f}, PowerupType::MaxStamina, 8.0f});
+    map.powerups.push_back({"Bonus_Soin_Tuto",    { 5.0f, 1.4f, 16.5f}, PowerupType::Heal,       8.0f});
 
     return map;
 }

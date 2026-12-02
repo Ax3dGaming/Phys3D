@@ -178,14 +178,26 @@ std::vector<std::uint8_t> encodeWorldSnapshot(const WorldSnapshot& snap) {
             (p.alive ? 1u : 0u) |
             (p.exhausted ? 2u : 0u) |
             (p.isBot ? 4u : 0u) |
-            (p.grappleActive ? 8u : 0u)
+            (p.grappleActive ? 8u : 0u) |
+            (p.weaponUpgraded ? 16u : 0u) |
+            (p.killstreakReady ? 32u : 0u) |
+            (p.gliding ? 64u : 0u)
         );
         w.write(pFlags);
         w.writeVec3(p.grappleAnchor);
         w.write(static_cast<std::uint8_t>(p.weapon));
         w.write(p.weaponCooldownRatio);
+        w.write(p.dashCooldownRatio);
+        w.write(p.meleeCooldownRatio);
+        w.write(p.glideCooldownRatio);
+        w.write(p.speedBoostTimer);
+        w.write(p.staminaBoostTimer);
+        w.write(p.overdriveTimer);
         w.write(static_cast<std::int16_t>(p.kills));
         w.write(static_cast<std::int16_t>(p.deaths));
+        w.write(static_cast<std::int16_t>(p.currentStreak));
+        w.write(static_cast<std::int16_t>(p.bestStreak));
+        w.write(p.pingMs);
         w.writeColor(p.color);
     }
 
@@ -217,6 +229,16 @@ std::vector<std::uint8_t> encodeWorldSnapshot(const WorldSnapshot& snap) {
         w.write(z.lifetime);
         w.write(z.maxLifetime);
         w.writeColor(z.color);
+    }
+
+    const std::uint16_t puCount = static_cast<std::uint16_t>(snap.powerups.size());
+    w.write(puCount);
+    for (const auto& pu : snap.powerups) {
+        w.write(pu.id);
+        w.writeVec3(pu.position);
+        w.write(static_cast<std::uint8_t>(pu.activeType));
+        w.write(static_cast<std::uint8_t>(pu.available ? 1 : 0));
+        w.write(pu.respawnTimer);
     }
 
     return w.buf;
@@ -252,23 +274,31 @@ bool decodeWorldSnapshot(const std::uint8_t* data, std::size_t size, WorldSnapsh
     snap.players.resize(pCount);
     for (auto& p : snap.players) {
         std::uint8_t pFlags = 0, weap = 0;
-        std::int16_t kills = 0, deaths = 0;
+        std::int16_t kills = 0, deaths = 0, curStreak = 0, bestStreak = 0;
         if (!r.read(p.id) || !r.readString(p.name, 64) || !r.read(p.lastInputTick) ||
             !r.readVec3(p.position) || !r.readVec3(p.velocity) || !r.readQuat(p.gravityBasis) ||
             !r.read(p.yaw) || !r.read(p.pitch) ||
             !r.read(p.health) || !r.read(p.maxHealth) || !r.read(p.stamina) || !r.read(p.maxStamina) ||
             !r.read(p.damageFlash) || !r.read(p.healFlash) ||
             !r.read(pFlags) || !r.readVec3(p.grappleAnchor) || !r.read(weap) || !r.read(p.weaponCooldownRatio) ||
-            !r.read(kills) || !r.read(deaths) || !r.readColor(p.color)) {
+            !r.read(p.dashCooldownRatio) || !r.read(p.meleeCooldownRatio) || !r.read(p.glideCooldownRatio) ||
+            !r.read(p.speedBoostTimer) || !r.read(p.staminaBoostTimer) || !r.read(p.overdriveTimer) ||
+            !r.read(kills) || !r.read(deaths) || !r.read(curStreak) || !r.read(bestStreak) || !r.read(p.pingMs) ||
+            !r.readColor(p.color)) {
             return false;
         }
         p.alive = (pFlags & 1u) != 0;
         p.exhausted = (pFlags & 2u) != 0;
         p.isBot = (pFlags & 4u) != 0;
         p.grappleActive = (pFlags & 8u) != 0;
+        p.weaponUpgraded = (pFlags & 16u) != 0;
+        p.killstreakReady = (pFlags & 32u) != 0;
+        p.gliding = (pFlags & 64u) != 0;
         p.weapon = (weap <= 2) ? static_cast<WeaponType>(weap) : WeaponType::PulseRifle;
         p.kills = kills;
         p.deaths = deaths;
+        p.currentStreak = curStreak;
+        p.bestStreak = bestStreak;
     }
 
     std::uint16_t bCount = 0;
@@ -300,6 +330,18 @@ bool decodeWorldSnapshot(const std::uint8_t* data, std::size_t size, WorldSnapsh
         }
         z.isSphere = isSphere != 0;
         z.mode = static_cast<GravityZoneMode>(mode);
+    }
+
+    std::uint16_t puCount = 0;
+    if (!r.read(puCount) || puCount > 128) return false;
+    snap.powerups.resize(puCount);
+    for (auto& pu : snap.powerups) {
+        std::uint8_t pType = 0, avail = 0;
+        if (!r.read(pu.id) || !r.readVec3(pu.position) || !r.read(pType) || !r.read(avail) || !r.read(pu.respawnTimer)) {
+            return false;
+        }
+        pu.activeType = (pType <= 3) ? static_cast<PowerupType>(pType) : PowerupType::Heal;
+        pu.available = (avail != 0);
     }
 
     outSnap = std::move(snap);

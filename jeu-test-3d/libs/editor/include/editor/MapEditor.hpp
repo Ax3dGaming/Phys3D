@@ -14,7 +14,9 @@ enum class EditorSelectionKind {
     Spawn,
     Block,
     GravityZone,
-    UtilityZone
+    UtilityZone,
+    Teleporter,
+    Powerup
 };
 
 struct EditorResult {

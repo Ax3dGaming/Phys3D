@@ -64,6 +64,8 @@ FrameInput InputManager::poll(bool ignoreGameplayMouse, bool ignoreGameplayKeybo
                 out.shootPressed = true;
             } else if (ev.button.button == SDL_BUTTON_RIGHT) {
                 out.raycastPushPressed = true;
+            } else if (ev.button.button == SDL_BUTTON_MIDDLE) {
+                out.meleePressed = true;
             }
         } else if (ev.type == SDL_MOUSEWHEEL && m_mouseCaptured && !ignoreGameplayMouse) {
             out.weaponWheelDelta += ev.wheel.y;
@@ -80,12 +82,13 @@ FrameInput InputManager::poll(bool ignoreGameplayMouse, bool ignoreGameplayKeybo
                 continue;
             }
             switch (ev.key.keysym.scancode) {
-                case SDL_SCANCODE_ESCAPE: out.quit = true; break;
-                case SDL_SCANCODE_TAB:    setMouseCaptured(!m_mouseCaptured); break;
+                case SDL_SCANCODE_ESCAPE: setMouseCaptured(!m_mouseCaptured); break;
                 case SDL_SCANCODE_SPACE:  out.jumpPressed = true; break;
-                case SDL_SCANCODE_R:      out.resetPressed = true; break;
+                case SDL_SCANCODE_LCTRL:
+                case SDL_SCANCODE_RCTRL:  out.dashPressed = true; break;
+                case SDL_SCANCODE_F:      out.meleePressed = true; break;
+                case SDL_SCANCODE_R:      out.killstreakPressed = true; out.resetPressed = true; break;
                 case SDL_SCANCODE_G:      out.toggleGravityPressed = true; break;
-                case SDL_SCANCODE_F:      out.toggleDebugPressed = true; break;
                 case SDL_SCANCODE_1:
                 case SDL_SCANCODE_KP_1:   out.weaponSelect = 1; break;
                 case SDL_SCANCODE_2:
@@ -119,7 +122,9 @@ FrameInput InputManager::poll(bool ignoreGameplayMouse, bool ignoreGameplayKeybo
         if (keys[SDL_SCANCODE_D] || keys[SDL_SCANCODE_RIGHT]) out.moveRight   += 1.0f;
         if (keys[SDL_SCANCODE_A] || keys[SDL_SCANCODE_LEFT])  out.moveRight   -= 1.0f;
         out.sprint = (keys[SDL_SCANCODE_LSHIFT] || keys[SDL_SCANCODE_RSHIFT]) != 0;
+        out.jumpHeld = (keys[SDL_SCANCODE_SPACE]) != 0;
         out.grappleHeld = (keys[SDL_SCANCODE_Q]) != 0; // 'A' on AZERTY, 'Q' on QWERTY!
+        out.scoreboardHeld = (keys[SDL_SCANCODE_TAB]) != 0;
     }
 
     return out;
