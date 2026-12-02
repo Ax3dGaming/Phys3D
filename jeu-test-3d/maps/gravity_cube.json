@@ -1,0 +1,959 @@
+{
+  "blocks": [
+    {
+      "bodyType": "static",
+      "color": [
+        0.25999999046325684,
+        0.30000001192092896,
+        0.3799999952316284,
+        1.0
+      ],
+      "halfExtents": [
+        18.600000381469727,
+        11.0,
+        0.6000000238418579
+      ],
+      "halfHeight": 0.6000000238418579,
+      "isTarget": false,
+      "mass": 2.0,
+      "material": {
+        "dynamicFriction": 0.44999998807907104,
+        "restitution": 0.25,
+        "staticFriction": 0.6499999761581421
+      },
+      "name": "Mur_Nord",
+      "position": [
+        0.0,
+        11.0,
+        -18.0
+      ],
+      "radius": 0.5,
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "shape": "box"
+    },
+    {
+      "bodyType": "static",
+      "color": [
+        0.25999999046325684,
+        0.30000001192092896,
+        0.3799999952316284,
+        1.0
+      ],
+      "halfExtents": [
+        18.600000381469727,
+        11.0,
+        0.6000000238418579
+      ],
+      "halfHeight": 0.6000000238418579,
+      "isTarget": false,
+      "mass": 2.0,
+      "material": {
+        "dynamicFriction": 0.44999998807907104,
+        "restitution": 0.25,
+        "staticFriction": 0.6499999761581421
+      },
+      "name": "Mur_Sud",
+      "position": [
+        0.0,
+        11.0,
+        18.0
+      ],
+      "radius": 0.5,
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "shape": "box"
+    },
+    {
+      "bodyType": "static",
+      "color": [
+        0.30000001192092896,
+        0.25999999046325684,
+        0.41999998688697815,
+        1.0
+      ],
+      "halfExtents": [
+        0.6000000238418579,
+        11.0,
+        18.0
+      ],
+      "halfHeight": 0.6000000238418579,
+      "isTarget": false,
+      "mass": 2.0,
+      "material": {
+        "dynamicFriction": 0.44999998807907104,
+        "restitution": 0.25,
+        "staticFriction": 0.6499999761581421
+      },
+      "name": "Mur_Ouest",
+      "position": [
+        -18.0,
+        11.0,
+        0.0
+      ],
+      "radius": 0.5,
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "shape": "box"
+    },
+    {
+      "bodyType": "static",
+      "color": [
+        0.2199999988079071,
+        0.3400000035762787,
+        0.41999998688697815,
+        1.0
+      ],
+      "halfExtents": [
+        0.6000000238418579,
+        11.0,
+        18.0
+      ],
+      "halfHeight": 0.6000000238418579,
+      "isTarget": false,
+      "mass": 2.0,
+      "material": {
+        "dynamicFriction": 0.44999998807907104,
+        "restitution": 0.25,
+        "staticFriction": 0.6499999761581421
+      },
+      "name": "Mur_Est",
+      "position": [
+        18.0,
+        11.0,
+        0.0
+      ],
+      "radius": 0.5,
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "shape": "box"
+    },
+    {
+      "bodyType": "static",
+      "color": [
+        0.3400000035762787,
+        0.3799999952316284,
+        0.47999998927116394,
+        1.0
+      ],
+      "halfExtents": [
+        18.600000381469727,
+        0.6000000238418579,
+        18.600000381469727
+      ],
+      "halfHeight": 0.6000000238418579,
+      "isTarget": false,
+      "mass": 2.0,
+      "material": {
+        "dynamicFriction": 0.44999998807907104,
+        "restitution": 0.25,
+        "staticFriction": 0.6499999761581421
+      },
+      "name": "Plafond",
+      "position": [
+        0.0,
+        22.600000381469727,
+        0.0
+      ],
+      "radius": 0.5,
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "shape": "box"
+    },
+    {
+      "bodyType": "static",
+      "color": [
+        0.41999998688697815,
+        0.46000000834465027,
+        0.5400000214576721,
+        1.0
+      ],
+      "halfExtents": [
+        1.2000000476837158,
+        11.0,
+        1.2000000476837158
+      ],
+      "halfHeight": 0.6000000238418579,
+      "isTarget": false,
+      "mass": 2.0,
+      "material": {
+        "dynamicFriction": 0.44999998807907104,
+        "restitution": 0.25,
+        "staticFriction": 0.6499999761581421
+      },
+      "name": "Pilier_NW",
+      "position": [
+        -7.0,
+        11.0,
+        -7.0
+      ],
+      "radius": 0.5,
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "shape": "box"
+    },
+    {
+      "bodyType": "static",
+      "color": [
+        0.41999998688697815,
+        0.46000000834465027,
+        0.5400000214576721,
+        1.0
+      ],
+      "halfExtents": [
+        1.2000000476837158,
+        11.0,
+        1.2000000476837158
+      ],
+      "halfHeight": 0.6000000238418579,
+      "isTarget": false,
+      "mass": 2.0,
+      "material": {
+        "dynamicFriction": 0.44999998807907104,
+        "restitution": 0.25,
+        "staticFriction": 0.6499999761581421
+      },
+      "name": "Pilier_NE",
+      "position": [
+        7.0,
+        11.0,
+        -7.0
+      ],
+      "radius": 0.5,
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "shape": "box"
+    },
+    {
+      "bodyType": "static",
+      "color": [
+        0.41999998688697815,
+        0.46000000834465027,
+        0.5400000214576721,
+        1.0
+      ],
+      "halfExtents": [
+        1.2000000476837158,
+        11.0,
+        1.2000000476837158
+      ],
+      "halfHeight": 0.6000000238418579,
+      "isTarget": false,
+      "mass": 2.0,
+      "material": {
+        "dynamicFriction": 0.44999998807907104,
+        "restitution": 0.25,
+        "staticFriction": 0.6499999761581421
+      },
+      "name": "Pilier_SW",
+      "position": [
+        -7.0,
+        11.0,
+        7.0
+      ],
+      "radius": 0.5,
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "shape": "box"
+    },
+    {
+      "bodyType": "static",
+      "color": [
+        0.41999998688697815,
+        0.46000000834465027,
+        0.5400000214576721,
+        1.0
+      ],
+      "halfExtents": [
+        1.2000000476837158,
+        11.0,
+        1.2000000476837158
+      ],
+      "halfHeight": 0.6000000238418579,
+      "isTarget": false,
+      "mass": 2.0,
+      "material": {
+        "dynamicFriction": 0.44999998807907104,
+        "restitution": 0.25,
+        "staticFriction": 0.6499999761581421
+      },
+      "name": "Pilier_SE",
+      "position": [
+        7.0,
+        11.0,
+        7.0
+      ],
+      "radius": 0.5,
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "shape": "box"
+    },
+    {
+      "bodyType": "static",
+      "color": [
+        0.5,
+        0.550000011920929,
+        0.6399999856948853,
+        1.0
+      ],
+      "halfExtents": [
+        6.0,
+        0.4000000059604645,
+        2.200000047683716
+      ],
+      "halfHeight": 0.6000000238418579,
+      "isTarget": false,
+      "mass": 2.0,
+      "material": {
+        "dynamicFriction": 0.44999998807907104,
+        "restitution": 0.25,
+        "staticFriction": 0.6499999761581421
+      },
+      "name": "Pont_Bas",
+      "position": [
+        0.0,
+        4.5,
+        0.0
+      ],
+      "radius": 0.5,
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "shape": "box"
+    },
+    {
+      "bodyType": "static",
+      "color": [
+        0.5,
+        0.550000011920929,
+        0.6399999856948853,
+        1.0
+      ],
+      "halfExtents": [
+        2.200000047683716,
+        0.4000000059604645,
+        6.0
+      ],
+      "halfHeight": 0.6000000238418579,
+      "isTarget": false,
+      "mass": 2.0,
+      "material": {
+        "dynamicFriction": 0.44999998807907104,
+        "restitution": 0.25,
+        "staticFriction": 0.6499999761581421
+      },
+      "name": "Pont_Haut",
+      "position": [
+        0.0,
+        17.5,
+        0.0
+      ],
+      "radius": 0.5,
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "shape": "box"
+    },
+    {
+      "bodyType": "static",
+      "color": [
+        0.550000011920929,
+        0.44999998807907104,
+        0.3499999940395355,
+        1.0
+      ],
+      "halfExtents": [
+        3.200000047683716,
+        1.2000000476837158,
+        0.6000000238418579
+      ],
+      "halfHeight": 0.6000000238418579,
+      "isTarget": false,
+      "mass": 2.0,
+      "material": {
+        "dynamicFriction": 0.44999998807907104,
+        "restitution": 0.25,
+        "staticFriction": 0.6499999761581421
+      },
+      "name": "Cover_Sud",
+      "position": [
+        0.0,
+        1.2000000476837158,
+        9.5
+      ],
+      "radius": 0.5,
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "shape": "box"
+    },
+    {
+      "bodyType": "static",
+      "color": [
+        0.550000011920929,
+        0.44999998807907104,
+        0.3499999940395355,
+        1.0
+      ],
+      "halfExtents": [
+        3.200000047683716,
+        1.2000000476837158,
+        0.6000000238418579
+      ],
+      "halfHeight": 0.6000000238418579,
+      "isTarget": false,
+      "mass": 2.0,
+      "material": {
+        "dynamicFriction": 0.44999998807907104,
+        "restitution": 0.25,
+        "staticFriction": 0.6499999761581421
+      },
+      "name": "Cover_Nord",
+      "position": [
+        0.0,
+        1.2000000476837158,
+        -9.5
+      ],
+      "radius": 0.5,
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "shape": "box"
+    },
+    {
+      "bodyType": "dynamic",
+      "color": [
+        0.9200000166893005,
+        0.6200000047683716,
+        0.2199999988079071,
+        1.0
+      ],
+      "halfExtents": [
+        0.6000000238418579,
+        0.6000000238418579,
+        0.6000000238418579
+      ],
+      "halfHeight": 0.6000000238418579,
+      "isTarget": false,
+      "mass": 2.0,
+      "material": {
+        "dynamicFriction": 0.44999998807907104,
+        "restitution": 0.25,
+        "staticFriction": 0.6499999761581421
+      },
+      "name": "Caisse_ZeroG_1",
+      "position": [
+        4.5,
+        11.0,
+        0.0
+      ],
+      "radius": 0.5,
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "shape": "box"
+    },
+    {
+      "bodyType": "dynamic",
+      "color": [
+        0.9200000166893005,
+        0.6200000047683716,
+        0.2199999988079071,
+        1.0
+      ],
+      "halfExtents": [
+        0.6000000238418579,
+        0.6000000238418579,
+        0.6000000238418579
+      ],
+      "halfHeight": 0.6000000238418579,
+      "isTarget": false,
+      "mass": 2.0,
+      "material": {
+        "dynamicFriction": 0.44999998807907104,
+        "restitution": 0.25,
+        "staticFriction": 0.6499999761581421
+      },
+      "name": "Caisse_ZeroG_2",
+      "position": [
+        2.249999761581421,
+        11.0,
+        3.8971145153045654
+      ],
+      "radius": 0.5,
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "shape": "box"
+    },
+    {
+      "bodyType": "dynamic",
+      "color": [
+        0.9200000166893005,
+        0.6200000047683716,
+        0.2199999988079071,
+        1.0
+      ],
+      "halfExtents": [
+        0.6000000238418579,
+        0.6000000238418579,
+        0.6000000238418579
+      ],
+      "halfHeight": 0.6000000238418579,
+      "isTarget": false,
+      "mass": 2.0,
+      "material": {
+        "dynamicFriction": 0.44999998807907104,
+        "restitution": 0.25,
+        "staticFriction": 0.6499999761581421
+      },
+      "name": "Caisse_ZeroG_3",
+      "position": [
+        -2.250000238418579,
+        11.0,
+        3.8971142768859863
+      ],
+      "radius": 0.5,
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "shape": "box"
+    },
+    {
+      "bodyType": "dynamic",
+      "color": [
+        0.9200000166893005,
+        0.6200000047683716,
+        0.2199999988079071,
+        1.0
+      ],
+      "halfExtents": [
+        0.6000000238418579,
+        0.6000000238418579,
+        0.6000000238418579
+      ],
+      "halfHeight": 0.6000000238418579,
+      "isTarget": false,
+      "mass": 2.0,
+      "material": {
+        "dynamicFriction": 0.44999998807907104,
+        "restitution": 0.25,
+        "staticFriction": 0.6499999761581421
+      },
+      "name": "Caisse_ZeroG_4",
+      "position": [
+        -4.5,
+        11.0,
+        -3.934025016860687e-07
+      ],
+      "radius": 0.5,
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "shape": "box"
+    },
+    {
+      "bodyType": "dynamic",
+      "color": [
+        0.9200000166893005,
+        0.6200000047683716,
+        0.2199999988079071,
+        1.0
+      ],
+      "halfExtents": [
+        0.6000000238418579,
+        0.6000000238418579,
+        0.6000000238418579
+      ],
+      "halfHeight": 0.6000000238418579,
+      "isTarget": false,
+      "mass": 2.0,
+      "material": {
+        "dynamicFriction": 0.44999998807907104,
+        "restitution": 0.25,
+        "staticFriction": 0.6499999761581421
+      },
+      "name": "Caisse_ZeroG_5",
+      "position": [
+        -2.249999523162842,
+        11.0,
+        -3.8971145153045654
+      ],
+      "radius": 0.5,
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "shape": "box"
+    },
+    {
+      "bodyType": "dynamic",
+      "color": [
+        0.9200000166893005,
+        0.6200000047683716,
+        0.2199999988079071,
+        1.0
+      ],
+      "halfExtents": [
+        0.6000000238418579,
+        0.6000000238418579,
+        0.6000000238418579
+      ],
+      "halfHeight": 0.6000000238418579,
+      "isTarget": false,
+      "mass": 2.0,
+      "material": {
+        "dynamicFriction": 0.44999998807907104,
+        "restitution": 0.25,
+        "staticFriction": 0.6499999761581421
+      },
+      "name": "Caisse_ZeroG_6",
+      "position": [
+        2.249999523162842,
+        11.0,
+        -3.8971145153045654
+      ],
+      "radius": 0.5,
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "shape": "box"
+    }
+  ],
+  "defaultGravity": [
+    0.0,
+    -9.8100004196167,
+    0.0
+  ],
+  "gravityZones": [
+    {
+      "color": [
+        0.20000000298023224,
+        0.8500000238418579,
+        0.949999988079071,
+        0.1599999964237213
+      ],
+      "gravity": [
+        0.0,
+        9.8100004196167,
+        0.0
+      ],
+      "halfExtents": [
+        4.0,
+        4.0,
+        4.0
+      ],
+      "isSphere": true,
+      "mode": "scale",
+      "name": "Coeur_Faible_Gravite",
+      "position": [
+        0.0,
+        11.0,
+        0.0
+      ],
+      "priority": 15,
+      "radialStrength": 18.0,
+      "radius": 6.5,
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": 0.15000000596046448
+    },
+    {
+      "color": [
+        0.6499999761581421,
+        0.25,
+        0.949999988079071,
+        0.1599999964237213
+      ],
+      "gravity": [
+        -9.8100004196167,
+        0.0,
+        0.0
+      ],
+      "halfExtents": [
+        3.5,
+        9.5,
+        13.0
+      ],
+      "isSphere": false,
+      "mode": "directional",
+      "name": "Piste_Mur_Ouest",
+      "position": [
+        -14.5,
+        11.0,
+        0.0
+      ],
+      "priority": 10,
+      "radialStrength": 18.0,
+      "radius": 5.0,
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": 0.30000001192092896
+    },
+    {
+      "color": [
+        0.20000000298023224,
+        0.6000000238418579,
+        0.9800000190734863,
+        0.1599999964237213
+      ],
+      "gravity": [
+        9.8100004196167,
+        0.0,
+        0.0
+      ],
+      "halfExtents": [
+        3.5,
+        9.5,
+        13.0
+      ],
+      "isSphere": false,
+      "mode": "directional",
+      "name": "Piste_Mur_Est",
+      "position": [
+        14.5,
+        11.0,
+        0.0
+      ],
+      "priority": 10,
+      "radialStrength": 18.0,
+      "radius": 5.0,
+      "rotationDeg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": 0.30000001192092896
+    }
+  ],
+  "groundColor": [
+    0.3199999928474426,
+    0.36000001430511475,
+    0.4399999976158142,
+    1.0
+  ],
+  "groundY": 0.0,
+  "hasGroundPlane": true,
+  "name": "Gravity Cube Arena",
+  "spawnPoints": [
+    {
+      "gravityDir": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "name": "Spawn_Sol_Sud",
+      "position": [
+        0.0,
+        1.7999999523162842,
+        14.0
+      ],
+      "team": 0,
+      "yawDeg": 0.0
+    },
+    {
+      "gravityDir": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "name": "Spawn_Sol_Nord",
+      "position": [
+        0.0,
+        1.7999999523162842,
+        -14.0
+      ],
+      "team": 1,
+      "yawDeg": 180.0
+    },
+    {
+      "gravityDir": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "name": "Spawn_Plafond",
+      "position": [
+        0.0,
+        20.0,
+        0.0
+      ],
+      "team": 1,
+      "yawDeg": 0.0
+    },
+    {
+      "gravityDir": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "name": "Spawn_Mur_Ouest",
+      "position": [
+        -15.5,
+        11.0,
+        0.0
+      ],
+      "team": 0,
+      "yawDeg": 90.0
+    }
+  ],
+  "utilityZones": [
+    {
+      "color": [
+        1.0,
+        0.5199999809265137,
+        0.10000000149011612,
+        0.550000011920929
+      ],
+      "halfExtents": [
+        1.600000023841858,
+        0.25,
+        1.600000023841858
+      ],
+      "impulse": [
+        0.0,
+        15.0,
+        0.0
+      ],
+      "name": "Tremplin_Sud",
+      "position": [
+        0.0,
+        0.25,
+        5.5
+      ],
+      "rate": 0.0,
+      "type": "jump_pad"
+    },
+    {
+      "color": [
+        1.0,
+        0.5199999809265137,
+        0.10000000149011612,
+        0.550000011920929
+      ],
+      "halfExtents": [
+        1.600000023841858,
+        0.25,
+        1.600000023841858
+      ],
+      "impulse": [
+        0.0,
+        15.0,
+        0.0
+      ],
+      "name": "Tremplin_Nord",
+      "position": [
+        0.0,
+        0.25,
+        -5.5
+      ],
+      "rate": 0.0,
+      "type": "jump_pad"
+    },
+    {
+      "color": [
+        0.11999999731779099,
+        0.8799999952316284,
+        0.8600000143051147,
+        0.47999998927116394
+      ],
+      "halfExtents": [
+        1.5,
+        0.2199999988079071,
+        1.5
+      ],
+      "impulse": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "name": "Soin_Ouest",
+      "position": [
+        -11.0,
+        0.2199999988079071,
+        0.0
+      ],
+      "rate": 35.0,
+      "type": "heal"
+    },
+    {
+      "color": [
+        0.11999999731779099,
+        0.8799999952316284,
+        0.8600000143051147,
+        0.47999998927116394
+      ],
+      "halfExtents": [
+        1.5,
+        0.2199999988079071,
+        1.5
+      ],
+      "impulse": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "name": "Soin_Est",
+      "position": [
+        11.0,
+        0.2199999988079071,
+        0.0
+      ],
+      "rate": 35.0,
+      "type": "heal"
+    }
+  ],
+  "version": 1
+}

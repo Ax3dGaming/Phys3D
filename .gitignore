@@ -1,0 +1,21 @@
+# Dossiers de build CMake
+build/
+**/build/
+cmake-build-*/
+
+# Fichiers compilés
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.dll
+*.exe
+
+# Fichiers temporaires Dear ImGui / éditeurs / OS
+imgui.ini
+.vscode/
+.idea/
+.DS_Store
+*~
+
