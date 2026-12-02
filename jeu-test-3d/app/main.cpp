@@ -8,7 +8,6 @@
 #include "scene/ArenaScene.hpp"
 #include "scene/MultiplayerView.hpp"
 
-#include <GL/glew.h>
 #include <SDL2/SDL.h>
 #include <imgui.h>
 #include <imgui_impl_opengl3.h>
@@ -37,6 +36,19 @@ enum class AppMode {
 };
 
 std::string resolveMapsDir() {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    // 1. Portable bundle support: check ./maps next to executable first!
+    const fs::path exePath = fs::read_symlink("/proc/self/exe", ec);
+    if (!ec && exePath.has_parent_path()) {
+        const fs::path siblingMaps = exePath.parent_path() / "maps";
+        if (fs::exists(siblingMaps, ec)) {
+            return siblingMaps.string();
+        }
+    }
+    if (fs::exists("maps", ec)) {
+        return fs::absolute("maps", ec).string();
+    }
 #ifdef PHYS3D_DEFAULT_MAPS_DIR
     return std::string(PHYS3D_DEFAULT_MAPS_DIR);
 #else
@@ -267,15 +279,6 @@ int main(int argc, char** argv) {
     }
 
     SDL_GL_SetSwapInterval(1);
-
-    glewExperimental = GL_TRUE;
-    if (GLenum err = glewInit(); err != GLEW_OK) {
-        std::cerr << "glewInit failed: " << glewGetErrorString(err) << "\n";
-        SDL_GL_DeleteContext(glCtx);
-        SDL_DestroyWindow(window);
-        SDL_Quit();
-        return 1;
-    }
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();

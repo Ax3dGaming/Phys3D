@@ -4,6 +4,34 @@
 #include <iostream>
 #include <vector>
 
+#define glCreateShader            ::game::gl::CreateShader
+#define glShaderSource            ::game::gl::ShaderSource
+#define glCompileShader           ::game::gl::CompileShader
+#define glGetShaderiv             ::game::gl::GetShaderiv
+#define glGetShaderInfoLog        ::game::gl::GetShaderInfoLog
+#define glDeleteShader            ::game::gl::DeleteShader
+#define glCreateProgram           ::game::gl::CreateProgram
+#define glAttachShader            ::game::gl::AttachShader
+#define glLinkProgram             ::game::gl::LinkProgram
+#define glGetProgramiv            ::game::gl::GetProgramiv
+#define glGetProgramInfoLog       ::game::gl::GetProgramInfoLog
+#define glDeleteProgram           ::game::gl::DeleteProgram
+#define glUseProgram              ::game::gl::UseProgram
+#define glGetUniformLocation      ::game::gl::GetUniformLocation
+#define glUniformMatrix4fv        ::game::gl::UniformMatrix4fv
+#define glUniform4f               ::game::gl::Uniform4f
+#define glUniform3f               ::game::gl::Uniform3f
+#define glUniform1i               ::game::gl::Uniform1i
+#define glGenVertexArrays         ::game::gl::GenVertexArrays
+#define glBindVertexArray         ::game::gl::BindVertexArray
+#define glDeleteVertexArrays      ::game::gl::DeleteVertexArrays
+#define glGenBuffers              ::game::gl::GenBuffers
+#define glBindBuffer              ::game::gl::BindBuffer
+#define glBufferData              ::game::gl::BufferData
+#define glDeleteBuffers           ::game::gl::DeleteBuffers
+#define glEnableVertexAttribArray ::game::gl::EnableVertexAttribArray
+#define glVertexAttribPointer     ::game::gl::VertexAttribPointer
+
 namespace game {
 
 namespace {
@@ -194,6 +222,10 @@ void Renderer::destroyMesh(Mesh& mesh) {
 }
 
 bool Renderer::init() {
+    if (!gl::loadFunctions()) {
+        return false;
+    }
+
     m_litProgram = linkProgram(LIT_VERT_SRC, LIT_FRAG_SRC);
     m_lineProgram = linkProgram(LINE_VERT_SRC, LINE_FRAG_SRC);
     if (!m_litProgram || !m_lineProgram) {

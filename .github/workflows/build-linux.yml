@@ -1,0 +1,52 @@
+name: Build Portable Linux Bundle
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake pkg-config libsdl2-dev libgl-dev
+
+      - name: Build and test phys3d engine
+        run: |
+          cmake -S "moteur physique cpp" -B "moteur physique cpp/build" -DCMAKE_BUILD_TYPE=Release
+          cmake --build "moteur physique cpp/build" -j$(nproc)
+          ctest --test-dir "moteur physique cpp/build" --output-on-failure
+
+      - name: Build and smoke-test phys3d_game
+        run: |
+          cmake -S jeu-test-3d -B jeu-test-3d/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build jeu-test-3d/build -j$(nproc)
+          ./jeu-test-3d/build/phys3d_game --test
+
+      - name: Package portable Linux bundle (zero-sudo for IUT PCs)
+        run: |
+          mkdir -p dist/phys3d-arena/lib
+          cp jeu-test-3d/build/phys3d_game dist/phys3d-arena/
+          cp -r jeu-test-3d/maps dist/phys3d-arena/
+          cp -L /usr/lib/x86_64-linux-gnu/libSDL2-2.0.so.0 dist/phys3d-arena/lib/
+          cat << 'EOF' > dist/phys3d-arena/play.sh
+          #!/usr/bin/env bash
+          DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+          export LD_LIBRARY_PATH="$DIR/lib:${LD_LIBRARY_PATH:-}"
+          exec "$DIR/phys3d_game" "$@"
+          EOF
+          chmod +x dist/phys3d-arena/play.sh dist/phys3d-arena/phys3d_game
+          tar -czf phys3d-arena-linux.tar.gz -C dist phys3d-arena
+
+      - name: Upload portable Linux bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: phys3d-arena-linux
+          path: phys3d-arena-linux.tar.gz
+

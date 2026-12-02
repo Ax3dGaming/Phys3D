@@ -5,17 +5,49 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# Dépendances système
-find_package(PkgConfig REQUIRED)
-pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2)
-pkg_check_modules(GLEW REQUIRED IMPORTED_TARGET glew)
+# OpenGL (toujours présent sur Linux avec pilotes graphiques)
 find_package(OpenGL REQUIRED)
+
+# SDL2 : utilise la version système si présente, sinon télécharge & compile SDL2 en local (sans sudo !)
+add_library(game_sdl2 INTERFACE)
+find_package(PkgConfig QUIET)
+if(PkgConfig_FOUND)
+    pkg_check_modules(SDL2 QUIET IMPORTED_TARGET sdl2)
+endif()
+
+if(TARGET PkgConfig::SDL2)
+    message(STATUS "[Phys3D] Utilisation de SDL2 systeme (pkg-config)")
+    target_link_libraries(game_sdl2 INTERFACE PkgConfig::SDL2)
+else()
+    find_package(SDL2 QUIET)
+    if(TARGET SDL2::SDL2)
+        message(STATUS "[Phys3D] Utilisation de SDL2 systeme (CMake)")
+        target_link_libraries(game_sdl2 INTERFACE SDL2::SDL2)
+    else()
+        message(STATUS "[Phys3D] SDL2 non trouve sur le systeme -> telechargement local via FetchContent (sans sudo)...")
+        include(FetchContent)
+        set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+        set(SDL_STATIC ON CACHE BOOL "" FORCE)
+        set(SDL_TEST OFF CACHE BOOL "" FORCE)
+        FetchContent_Declare(
+            sdl2
+            GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
+            GIT_TAG release-2.30.10
+            GIT_SHALLOW TRUE
+        )
+        FetchContent_MakeAvailable(sdl2)
+        file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/sdl2_shim")
+        file(CREATE_LINK "${sdl2_SOURCE_DIR}/include" "${CMAKE_CURRENT_BINARY_DIR}/sdl2_shim/SDL2" SYMBOLIC)
+        target_include_directories(game_sdl2 INTERFACE "${CMAKE_CURRENT_BINARY_DIR}/sdl2_shim")
+        target_link_libraries(game_sdl2 INTERFACE SDL2::SDL2-static)
+    endif()
+endif()
 
 # ENet (vendored dans third_party/enet)
 add_subdirectory(third_party/enet EXCLUDE_FROM_ALL)
 target_include_directories(enet PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/third_party/enet/include")
 
-# Dear ImGui (vendored dans third_party/imgui)
+# Dear ImGui (vendored dans third_party/imgui — embarque son propre loader OpenGL3, zéro GLEW)
 set(IMGUI_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui")
 add_library(imgui_sdl2_gl3 STATIC
     "${IMGUI_DIR}/imgui.cpp"
@@ -30,8 +62,7 @@ target_include_directories(imgui_sdl2_gl3 PUBLIC
     "${IMGUI_DIR}/backends"
 )
 target_link_libraries(imgui_sdl2_gl3 PUBLIC
-    PkgConfig::SDL2
-    PkgConfig::GLEW
+    game_sdl2
     OpenGL::GL
 )
 
@@ -76,8 +107,7 @@ target_link_libraries(phys3d_game PRIVATE
     game::camera
     imgui_sdl2_gl3
     phys3d::phys3d
-    PkgConfig::SDL2
-    PkgConfig::GLEW
+    game_sdl2
     OpenGL::GL
 )
 

@@ -2,45 +2,29 @@
 
 Jeu de tir en arène 3D multijoueur LAN construit autour d'un **moteur physique 3D C++20 maison (`phys3d`)**, avec **manipulation de la gravité** (murs, plafonds, zones de gravité, vortex), **éditeur d'arènes 3D intégré (JSON)** et **Listen Server LAN** (ENet).
 
-```text
-.
-├── moteur physique cpp/   # Moteur physique 3D C++20 sans dépendance externe (phys3d)
-└── jeu-test-3d/           # Jeu 3D modulaire (SDL2, OpenGL 3.3, ENet, Dear ImGui)
-    ├── app/               # Point d'entrée + menus Host/Join/Solo/Éditeur
-    ├── libs/              # Bibliothèques statiques (camera, gravity, input, vitals, map, renderer, player, sim, net, scene, editor)
-    ├── maps/              # Arènes JSON (sandbox.json, gravity_cube.json, + tes propres maps)
-    └── third_party/       # ENet et Dear ImGui déjà inclus dans le dépôt (rien à télécharger)
-```
-
-> **Note OS** : actuellement prêt et testé sur **Linux** (Ubuntu, Debian, Arch, Fedora, Hyprland/Wayland/X11). *(Le portage Windows nécessitera simplement d'adapter la découverte LAN POSIX dans `LanDiscovery.cpp` vers WinSock2.)*
+**Pensé pour tourner sur les PC de l'IUT sans aucun droit `sudo` !**
+Toutes les libs annexes (`ENet`, `Dear ImGui`, `nlohmann/json`, loader OpenGL 3.3 sans GLEW) sont **incluses dans le dépôt**, et `SDL2` est soit pris sur le système, soit compilé localement automatiquement par CMake (`FetchContent`).
 
 ---
 
-## 1. Installer les dépendances sur un autre PC (Linux)
+## Option 1 — Lancer sur un PC de l'IUT SANS `sudo` et SANS compiler (Recommandé !)
 
-> `ENet` et `Dear ImGui` sont **déjà vendored** dans `jeu-test-3d/third_party/`. Il suffit d'installer les bibliothèques système (compilateur C++20, CMake, SDL2, GLEW, OpenGL, nlohmann-json) :
+À chaque `git push`, GitHub Actions compile automatiquement un **bundle portable Ubuntu 22.04+** (compatible Ubuntu 22.04/24.04, Debian 12+, Arch, Fedora) qui embarque `libSDL2` et les maps :
 
-### Ubuntu / Debian (typiquement les PC de l'IUT)
+1. Sur GitHub, va dans l'onglet **Actions** → clique sur le dernier build vert **Build Portable Linux Bundle** → télécharge l'artefact **`phys3d-arena-linux`**.
+2. Décompresse et lance directement :
 ```bash
-sudo apt update
-sudo apt install -y build-essential cmake pkg-config libsdl2-dev libglew-dev libgl-dev nlohmann-json3-dev
+tar -xzf phys3d-arena-linux.tar.gz
+cd phys3d-arena
+./play.sh
 ```
-
-### Arch Linux / Manjaro
-```bash
-sudo pacman -S --needed base-devel cmake pkgconf sdl2 glew mesa nlohmann-json
-```
-
-### Fedora
-```bash
-sudo dnf install -y gcc-c++ cmake pkgconf-pkg-config SDL2-devel glew-devel mesa-libGL-devel json-devel
-```
+*(Zéro `sudo`, zéro compilation, zéro dépendance à installer !)*
 
 ---
 
-## 2. Cloner, compiler et lancer
+## Option 2 — Cloner et compiler sur un PC sans `sudo`
 
-Il faut **recompiler sur chaque PC** (ne pas copier le binaire compilé d'une autre distro) :
+Si le PC a déjà `g++` et `cmake` (cas de tous les PC d'IUT informatique) :
 
 ```bash
 git clone <URL_DE_TON_REPO_GITHUB>
@@ -51,7 +35,10 @@ cmake --build jeu-test-3d/build -j$(nproc)
 ./jeu-test-3d/build/phys3d_game
 ```
 
-### Vérifier que tout marche (test automatique physique + réseau local)
+- **Aucun besoin de `libglew-dev` ni `nlohmann-json3-dev`** : tout est déjà dans `jeu-test-3d/third_party/` et `libs/renderer/GlLoader`.
+- Si `libsdl2-dev` n'est pas installé sur le PC, CMake télécharge et compile automatiquement `SDL2` en statique dans `build/` (sans `sudo`).
+
+### Test rapide physique + réseau local
 ```bash
 ./jeu-test-3d/build/phys3d_game --test
 ```
@@ -59,29 +46,17 @@ cmake --build jeu-test-3d/build -j$(nproc)
 
 ---
 
-## 3. Jouer en Multijoueur LAN (entre amis)
+## Jouer en Multijoueur LAN (entre amis)
 
 1. **PC Hôte** :
-   - Lance `./jeu-test-3d/build/phys3d_game`
-   - Entre ton pseudo, choisis une arène (ex. `gravity_cube.json` ou une map créée dans l'éditeur) et clique sur **Démarrer Serveur LAN (Host)**.
-   - Ton IP locale s'affiche dans le menu et en haut à droite (ex. `192.168.1.42:7777`).
-2. **Autres PC (Clients)** sur le même Wi-Fi / réseau local :
-   - Lancent `./jeu-test-3d/build/phys3d_game`
-   - La partie apparaît automatiquement dans **Rejoindre une partie LAN** (1 clic pour rejoindre), **ou** saisir l'IP locale de l'hôte dans **IP Directe** puis cliquer sur **Rejoindre IP**.
-   - **Pas besoin de copier les maps custom** : le serveur envoie automatiquement le JSON de l'arène au client lors de la connexion !
+   - Lance `./play.sh` (ou `./jeu-test-3d/build/phys3d_game`).
+   - Entre ton pseudo, choisis une arène (`gravity_cube.json`, `sandbox.json`, ou une map créée dans l'éditeur) et clique sur **Démarrer Serveur LAN (Host)**.
+   - Ton IP locale s'affiche dans le menu et en haut à droite (ex. `192.168.x.x:7777`).
+2. **Autres PC (Clients)** sur le même réseau local :
+   - La partie apparaît automatiquement dans **Rejoindre une partie LAN** (1 clic), **ou** saisir l'IP de l'hôte dans **IP Directe** puis **Rejoindre IP**.
+   - **Les maps custom sont transférées automatiquement** par le serveur en JSON à la connexion !
 
-### Si un ami n'arrive pas à rejoindre (Pare-feu Linux)
-Ouvre les ports UDP `7777` (jeu) et `7778` (découverte LAN) sur le PC hôte :
-```bash
-# Ubuntu / Debian (ufw)
-sudo ufw allow 7777/udp
-sudo ufw allow 7778/udp
-
-# Fedora (firewalld)
-sudo firewall-cmd --add-port=7777/udp --add-port=7778/udp
-```
-
-### Lancement rapide en ligne de commande (pratique pour tester à 2 sur un seul PC)
+### Lancement rapide en ligne de commande (ex: tester à 2 sur un même PC)
 ```bash
 # Fenêtre 1 (Host)
 ./jeu-test-3d/build/phys3d_game --host --name Alice
@@ -96,7 +71,7 @@ sudo firewall-cmd --add-port=7777/udp --add-port=7778/udp
 
 ---
 
-## 4. Contrôles
+## Contrôles
 
 ### En jeu
 | Touche | Action |
@@ -124,4 +99,3 @@ sudo firewall-cmd --add-port=7777/udp --add-port=7778/udp
 | `Flèches clavier` | Déplacer l'objet sélectionné (`Shift + ↑/↓` ou `PgUp/PgDn` pour la hauteur) |
 | `Ctrl + D` / `Suppr` | Dupliquer / Supprimer l'objet sélectionné |
 | `F2` | Playtest immédiat de l'arène |
-

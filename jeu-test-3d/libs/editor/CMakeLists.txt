@@ -12,7 +12,7 @@ target_link_libraries(game_editor PUBLIC
     game::map
     game::renderer
     imgui_sdl2_gl3
-    PkgConfig::SDL2
+    game_sdl2
     phys3d::phys3d
 )
 target_compile_features(game_editor PUBLIC cxx_std_20)

@@ -1,8 +1,8 @@
 #pragma once
 
 #include "camera/Camera.hpp"
+#include "renderer/GlLoader.hpp"
 
-#include <GL/glew.h>
 #include <phys3d/phys3d.hpp>
 #include <vector>
 
