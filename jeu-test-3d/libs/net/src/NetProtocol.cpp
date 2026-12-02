@@ -141,6 +141,7 @@ std::vector<std::uint8_t> encodeWorldSnapshot(const WorldSnapshot& snap) {
     for (const auto& p : snap.players) {
         w.write(p.id);
         w.writeString(p.name);
+        w.write(p.lastInputTick);
         w.writeVec3(p.position);
         w.writeVec3(p.velocity);
         w.writeQuat(p.gravityBasis);
@@ -209,7 +210,7 @@ bool decodeWorldSnapshot(const std::uint8_t* data, std::size_t size, WorldSnapsh
     for (auto& p : snap.players) {
         std::uint8_t pFlags = 0;
         std::int16_t kills = 0, deaths = 0;
-        if (!r.read(p.id) || !r.readString(p.name, 64) ||
+        if (!r.read(p.id) || !r.readString(p.name, 64) || !r.read(p.lastInputTick) ||
             !r.readVec3(p.position) || !r.readVec3(p.velocity) || !r.readQuat(p.gravityBasis) ||
             !r.read(p.yaw) || !r.read(p.pitch) ||
             !r.read(p.health) || !r.read(p.maxHealth) || !r.read(p.stamina) || !r.read(p.maxStamina) ||

@@ -112,6 +112,31 @@ void MultiplayerView::syncLocalCamera(
     camera.setPosition(m_smoothedPos + camera.gravityUp() * 0.72f);
 }
 
+void MultiplayerView::syncPredictedCamera(
+    Camera& camera,
+    const Vec3& predictedPos,
+    const Quat& predictedBasis,
+    const WorldSnapshot& latestSnap,
+    PlayerId localPlayerId,
+    float frameDt
+) {
+    const PlayerNetState* curr = findPlayer(latestSnap, localPlayerId);
+    if (curr && (!m_camInitialized || (!m_wasAlive && curr->alive))) {
+        camera.setTargetGravityBasis(predictedBasis, true);
+        camera.resetAngles(curr->yaw, curr->pitch);
+        m_camInitialized = true;
+    } else {
+        camera.setTargetGravityBasis(predictedBasis, false);
+    }
+
+    if (curr) {
+        m_wasAlive = curr->alive;
+    }
+    m_smoothedPos = predictedPos;
+    camera.updateBasis(frameDt);
+    camera.setPosition(predictedPos + camera.gravityUp() * 0.72f);
+}
+
 void MultiplayerView::render(
     Renderer& renderer,
     const Camera& camera,

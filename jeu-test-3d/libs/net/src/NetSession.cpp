@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <iostream>
 
 namespace game::net {
@@ -64,7 +65,7 @@ bool NetServer::start(
     m_ticksSinceSnapshot = 0;
 
     m_sim.loadMap(map);
-    m_cachedMapJson = MapSerializer::toJsonString(map, -1); // compact JSON for fast network transfer
+    m_cachedMapJson = MapSerializer::toJsonString(map, -1);
     m_latestSnapshot = m_sim.buildSnapshot();
 
     if (enableLanDiscovery) {
@@ -119,7 +120,6 @@ void NetServer::broadcastEvents(const std::vector<SimEvent>& events) {
 void NetServer::update(float frameDt) {
     if (!m_host) return;
 
-    // 1. Pump incoming ENet events
     ENetEvent ev;
     while (enet_host_service(m_host, &ev, 0) > 0) {
         switch (ev.type) {
@@ -141,7 +141,6 @@ void NetServer::update(float frameDt) {
                             ENetPacket* pkt = enet_packet_create(welcome.data(), welcome.size(), ENET_PACKET_FLAG_RELIABLE);
                             enet_peer_send(ev.peer, CHANNEL_RELIABLE, pkt);
 
-                            // Immediately send an initial snapshot too
                             const auto snapBytes = encodeWorldSnapshot(m_sim.buildSnapshot());
                             ENetPacket* sPkt = enet_packet_create(snapBytes.data(), snapBytes.size(), ENET_PACKET_FLAG_RELIABLE);
                             enet_peer_send(ev.peer, CHANNEL_RELIABLE, sPkt);
@@ -173,7 +172,6 @@ void NetServer::update(float frameDt) {
         }
     }
 
-    // 2. Step authoritative 60 Hz simulation
     const float clampedDt = std::min(frameDt, GameSimulation::FIXED_DT * 6.0f);
     m_accumulator += clampedDt;
 
@@ -193,7 +191,6 @@ void NetServer::update(float frameDt) {
 
     if (stepped) {
         m_latestSnapshot = m_sim.buildSnapshot();
-        // Broadcast snapshots at 30 Hz (every 2 ticks)
         if (m_ticksSinceSnapshot >= 2) {
             m_ticksSinceSnapshot = 0;
             broadcastSnapshot(m_latestSnapshot);
@@ -202,7 +199,6 @@ void NetServer::update(float frameDt) {
 
     enet_host_flush(m_host);
 
-    // 3. Reply to LAN discovery pings
     m_broadcaster.pollAndRespond(
         m_serverName,
         m_sim.currentMap().name,
@@ -266,23 +262,113 @@ void NetClient::disconnect() {
     }
     m_connected = false;
     m_hasMap = false;
-    m_hasSnapshot = false;
     m_localPlayerId = INVALID_PLAYER_ID;
+    m_inputAccumulator = 0.0f;
+    m_inputAlpha = 0.0f;
+    m_nextInputTick = 1;
+    m_latchedButtons = 0;
+    m_snapshotBuffer.clear();
+    m_renderClockInit = false;
+    m_renderServerTime = 0.0f;
+    m_localClock = 0.0f;
+    m_delayedInputs.clear();
+    m_delayedSnapshots.clear();
     m_events.clear();
     m_statusText = "Deconnecte";
 }
 
-void NetClient::sendInput(const PlayerInputCmd& cmd) {
+bool NetClient::shouldDropPacket() {
+    if (m_simCfg.packetLossPct <= 0.01f) return false;
+    std::uniform_real_distribution<float> dist(0.0f, 100.0f);
+    return dist(m_rng) < m_simCfg.packetLossPct;
+}
+
+float NetClient::sampleOneWayDelaySec() {
+    if (m_simCfg.oneWayLatencyMs <= 0.01f && m_simCfg.jitterMs <= 0.01f) return 0.0f;
+    float ms = m_simCfg.oneWayLatencyMs;
+    if (m_simCfg.jitterMs > 0.01f) {
+        std::uniform_real_distribution<float> j(-m_simCfg.jitterMs, m_simCfg.jitterMs);
+        ms = std::max(0.0f, ms + j(m_rng));
+    }
+    return ms * 0.001f;
+}
+
+void NetClient::sendInputOverWire(const PlayerInputCmd& cmd) {
     if (!m_peer || !m_connected) return;
     const auto bytes = encodeClientInput(cmd);
     ENetPacket* pkt = enet_packet_create(bytes.data(), bytes.size(), 0);
     enet_peer_send(m_peer, CHANNEL_UNRELIABLE, pkt);
 }
 
+void NetClient::sendInput(const PlayerInputCmd& cmd) {
+    if (!m_peer || !m_connected) return;
+    if (shouldDropPacket()) return;
+
+    const float delay = sampleOneWayDelaySec();
+    if (delay > 0.0f) {
+        m_delayedInputs.push_back({m_localClock + delay, cmd});
+    } else {
+        sendInputOverWire(cmd);
+    }
+}
+
+void NetClient::stepLocalInput(const PlayerInputCmd& liveInput, float frameDt) {
+    if (!m_connected || !m_hasMap) return;
+
+    m_latchedButtons |= liveInput.buttons;
+    m_inputAccumulator += std::min(frameDt, ClientPredictor::FIXED_DT * 6.0f);
+
+    while (m_inputAccumulator >= ClientPredictor::FIXED_DT) {
+        PlayerInputCmd cmd = liveInput;
+        cmd.tick = m_nextInputTick++;
+        cmd.buttons = m_latchedButtons;
+        m_latchedButtons = 0;
+
+        if (m_predictionEnabled && m_predictor.isInitialized()) {
+            m_predictor.predictTick(cmd, ClientPredictor::FIXED_DT);
+        }
+        sendInput(cmd);
+
+        m_inputAccumulator -= ClientPredictor::FIXED_DT;
+    }
+
+    m_inputAlpha = phys3d::clamp(m_inputAccumulator / ClientPredictor::FIXED_DT, 0.0f, 1.0f);
+    if (m_predictionEnabled && m_predictor.isInitialized()) {
+        m_predictor.decayVisualError(frameDt);
+    }
+}
+
+void NetClient::acceptSnapshot(WorldSnapshot snap) {
+    if (!m_snapshotBuffer.empty() && snap.tick <= m_snapshotBuffer.back().tick) {
+        return; // Drop out-of-order older snapshot
+    }
+
+    if (m_predictionEnabled && m_predictor.isInitialized() && m_localPlayerId != INVALID_PLAYER_ID) {
+        m_predictor.reconcile(snap, m_localPlayerId);
+    }
+
+    m_snapshotBuffer.push_back(std::move(snap));
+    while (m_snapshotBuffer.size() > 16) {
+        m_snapshotBuffer.pop_front();
+    }
+
+    if (!m_renderClockInit) {
+        m_renderServerTime = std::max(0.0f, m_snapshotBuffer.back().simTime - m_interpDelaySec);
+        m_renderClockInit = true;
+    }
+}
+
 void NetClient::update(float frameDt) {
     if (!m_host) return;
-    m_timeSinceSnapshot += frameDt;
+    m_localClock += frameDt;
 
+    // 1. Flush delayed outgoing inputs (artificial lag simulator)
+    while (!m_delayedInputs.empty() && m_delayedInputs.front().deliverAt <= m_localClock) {
+        sendInputOverWire(m_delayedInputs.front().cmd);
+        m_delayedInputs.pop_front();
+    }
+
+    // 2. Pump incoming ENet events
     ENetEvent ev;
     while (enet_host_service(m_host, &ev, 0) > 0) {
         switch (ev.type) {
@@ -307,6 +393,7 @@ void NetClient::update(float frameDt) {
                             if (MapSerializer::fromJsonString(mapJson, m_mapData, &err)) {
                                 m_localPlayerId = pid;
                                 m_hasMap = true;
+                                m_predictor.init(m_mapData);
                                 m_statusText = "En partie (" + m_mapData.name + ")";
                                 std::cout << "[NetClient] Bienvenue ID=" << pid
                                           << " | Map recue : '" << m_mapData.name << "'\n";
@@ -317,16 +404,16 @@ void NetClient::update(float frameDt) {
                     } else if (type == PacketType::WorldSnapshot) {
                         WorldSnapshot snap;
                         if (decodeWorldSnapshot(ev.packet->data, ev.packet->dataLength, snap)) {
-                            if (!m_hasSnapshot || snap.tick >= m_currSnapshot.tick) {
-                                if (m_hasSnapshot) {
-                                    m_prevSnapshot = std::move(m_currSnapshot);
-                                    m_snapshotInterval = phys3d::clamp(m_timeSinceSnapshot, 1.0f / 60.0f, 0.12f);
+                            // Always accept the very first snapshot; apply artificial loss/delay to subsequent ones
+                            if (m_snapshotBuffer.empty()) {
+                                acceptSnapshot(std::move(snap));
+                            } else if (!shouldDropPacket()) {
+                                const float delay = sampleOneWayDelaySec();
+                                if (delay > 0.0f) {
+                                    m_delayedSnapshots.push_back({m_localClock + delay, std::move(snap)});
                                 } else {
-                                    m_prevSnapshot = snap;
+                                    acceptSnapshot(std::move(snap));
                                 }
-                                m_currSnapshot = std::move(snap);
-                                m_hasSnapshot = true;
-                                m_timeSinceSnapshot = 0.0f;
                             }
                         }
                     } else if (type == PacketType::SimEvents) {
@@ -350,15 +437,80 @@ void NetClient::update(float frameDt) {
                 break;
         }
     }
+
+    // 3. Flush delayed incoming snapshots (preserving order)
+    for (auto it = m_delayedSnapshots.begin(); it != m_delayedSnapshots.end(); ) {
+        if (it->deliverAt <= m_localClock) {
+            acceptSnapshot(std::move(it->snap));
+            it = m_delayedSnapshots.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    // 4. Advance interpolation clock smoothly toward (latestSimTime - interpDelay)
+    if (m_renderClockInit && !m_snapshotBuffer.empty()) {
+        const float latestTime = m_snapshotBuffer.back().simTime;
+        const float targetTime = std::max(0.0f, latestTime - m_interpDelaySec);
+        m_renderServerTime += frameDt;
+
+        const float drift = targetTime - m_renderServerTime;
+        if (std::abs(drift) > 0.35f) {
+            m_renderServerTime = targetTime; // Hard resync if huge hitch
+        } else {
+            m_renderServerTime += drift * phys3d::clamp(6.0f * frameDt, 0.0f, 1.0f);
+        }
+        m_renderServerTime = std::min(m_renderServerTime, latestTime);
+    }
+
+    enet_host_flush(m_host);
 }
 
-float NetClient::snapshotAlpha() const noexcept {
-    if (m_snapshotInterval <= phys3d::EPSILON) return 1.0f;
-    return phys3d::clamp(m_timeSinceSnapshot / m_snapshotInterval, 0.0f, 1.0f);
+const WorldSnapshot& NetClient::currentSnapshot() const noexcept {
+    return m_snapshotBuffer.empty() ? m_emptySnap : m_snapshotBuffer.back();
+}
+
+bool NetClient::sampleInterpolatedSnapshots(const WorldSnapshot*& outA, const WorldSnapshot*& outB, float& outAlpha) const {
+    if (m_snapshotBuffer.empty()) return false;
+    if (m_snapshotBuffer.size() == 1) {
+        outA = &m_snapshotBuffer.front();
+        outB = &m_snapshotBuffer.front();
+        outAlpha = 1.0f;
+        return true;
+    }
+
+    // Find pair [i, i+1] bracketing m_renderServerTime
+    for (std::size_t i = 0; i + 1 < m_snapshotBuffer.size(); ++i) {
+        const WorldSnapshot& a = m_snapshotBuffer[i];
+        const WorldSnapshot& b = m_snapshotBuffer[i + 1];
+        if (m_renderServerTime >= a.simTime && m_renderServerTime <= b.simTime) {
+            const float span = b.simTime - a.simTime;
+            outA = &a;
+            outB = &b;
+            outAlpha = (span > 1e-5f) ? phys3d::clamp((m_renderServerTime - a.simTime) / span, 0.0f, 1.0f) : 1.0f;
+            return true;
+        }
+    }
+
+    if (m_renderServerTime < m_snapshotBuffer.front().simTime) {
+        outA = &m_snapshotBuffer.front();
+        outB = &m_snapshotBuffer[1];
+        outAlpha = 0.0f;
+    } else {
+        outA = &m_snapshotBuffer[m_snapshotBuffer.size() - 2];
+        outB = &m_snapshotBuffer.back();
+        outAlpha = 1.0f;
+    }
+    return true;
+}
+
+phys3d::Vec3 NetClient::predictedLocalPosition() const noexcept {
+    return m_predictor.predictedPosition(m_inputAlpha);
 }
 
 std::uint32_t NetClient::pingMs() const noexcept {
-    return (m_peer && m_connected) ? m_peer->roundTripTime : 0;
+    const std::uint32_t base = (m_peer && m_connected) ? m_peer->roundTripTime : 0;
+    return base + static_cast<std::uint32_t>(std::round(m_simCfg.oneWayLatencyMs * 2.0f));
 }
 
 std::vector<SimEvent> NetClient::drainEvents() {
@@ -368,4 +520,3 @@ std::vector<SimEvent> NetClient::drainEvents() {
 }
 
 } // namespace game::net
-

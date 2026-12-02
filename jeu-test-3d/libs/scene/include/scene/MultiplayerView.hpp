@@ -34,6 +34,16 @@ public:
         float frameDt
     );
 
+    /// Syncs local camera directly to zero-latency client-side predicted state.
+    void syncPredictedCamera(
+        Camera& camera,
+        const phys3d::Vec3& predictedPos,
+        const phys3d::Quat& predictedBasis,
+        const WorldSnapshot& latestSnap,
+        PlayerId localPlayerId,
+        float frameDt
+    );
+
     void updateEffects(float dt);
 
     void render(

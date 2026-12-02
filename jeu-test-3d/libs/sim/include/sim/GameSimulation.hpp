@@ -46,6 +46,7 @@ struct PlayerInputCmd {
 struct PlayerNetState {
     PlayerId id{INVALID_PLAYER_ID};
     std::string name;
+    std::uint32_t lastInputTick{0};
     phys3d::Vec3 position{0.0f, 1.8f, 0.0f};
     phys3d::Vec3 velocity{0.0f, 0.0f, 0.0f};
     phys3d::Quat gravityBasis{phys3d::Quat::identity()};
@@ -151,6 +152,7 @@ private:
         float peakFallSpeed{0.0f};
         float shootCooldown{0.0f};
         float pushCooldown{0.0f};
+        std::uint32_t lastProcessedInputTick{0};
         PlayerInputCmd latestInput{};
         std::uint16_t latchedButtons{0};
 

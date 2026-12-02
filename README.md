@@ -87,6 +87,7 @@ cmake --build jeu-test-3d/build -j$(nproc)
 | `C` | **Grenade Vortex** : champ gravitationnel radial (6 s, 20 stamina) |
 | `B` / `G` | Inverser la gravité globale / Basculer Terre ↔ Lune |
 | `F2` | Basculer Jeu ↔ Éditeur d'arènes 3D (en Solo) |
+| `F3` | Panneau Réseau & Prédiction / Simulateur de latence (Client LAN) |
 | `Tab` | Menu Pause / Retour Menu Principal |
 
 ### Dans l'Éditeur d'arènes 3D (`F2`)

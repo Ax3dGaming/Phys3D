@@ -317,7 +317,9 @@ bool GameSimulation::removePlayer(PlayerId id) {
 void GameSimulation::submitInput(PlayerId id, const PlayerInputCmd& cmd) {
     auto it = m_players.find(id);
     if (it == m_players.end()) return;
-    it->second.latestInput = cmd;
+    if (cmd.tick >= it->second.latestInput.tick || it->second.latestInput.tick == 0) {
+        it->second.latestInput = cmd;
+    }
     it->second.latchedButtons |= cmd.buttons;
 }
 
@@ -539,6 +541,7 @@ void GameSimulation::stepTick(float fixedDt) {
     for (auto& [pid, p] : m_players) {
         const std::uint16_t btns = p.latchedButtons | p.latestInput.buttons;
         p.latchedButtons = 0;
+        p.lastProcessedInputTick = p.latestInput.tick;
 
         p.vitals.update(fixedDt);
         p.shootCooldown = std::max(0.0f, p.shootCooldown - fixedDt);
@@ -713,6 +716,7 @@ WorldSnapshot GameSimulation::buildSnapshot() const {
         PlayerNetState ps;
         ps.id = p.id;
         ps.name = p.name;
+        ps.lastInputTick = p.lastProcessedInputTick;
         if (b) {
             ps.position = b->position();
             ps.velocity = b->linearVelocity();
@@ -785,6 +789,7 @@ const PlayerNetState* GameSimulation::findPlayerState(PlayerId id) const {
     m_scratchPlayerState = PlayerNetState{};
     m_scratchPlayerState.id = p.id;
     m_scratchPlayerState.name = p.name;
+    m_scratchPlayerState.lastInputTick = p.lastProcessedInputTick;
     if (b) {
         m_scratchPlayerState.position = b->position();
         m_scratchPlayerState.velocity = b->linearVelocity();

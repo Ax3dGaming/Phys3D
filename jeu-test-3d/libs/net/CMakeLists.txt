@@ -1,6 +1,7 @@
 add_library(game_net STATIC
     src/NetProtocol.cpp
     src/LanDiscovery.cpp
+    src/ClientPrediction.cpp
     src/NetSession.cpp
 )
 add_library(game::net ALIAS game_net)

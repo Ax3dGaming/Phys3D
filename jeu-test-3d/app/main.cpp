@@ -119,6 +119,10 @@ int runHeadlessSmokeTest(const std::string& mapsDir) {
     const game::PlayerId hostId = server.addLocalPlayer("Host");
 
     game::net::NetClient client;
+    // Test under simulated 60ms one-way latency (~120ms RTT) + 5% packet loss!
+    client.simConfig().oneWayLatencyMs = 60.0f;
+    client.simConfig().jitterMs = 10.0f;
+    client.simConfig().packetLossPct = 5.0f;
     if (!client.connect("127.0.0.1", 17777, "Client")) {
         std::cerr << "[SmokeTest] NetClient failed to initiate connect.\n";
         return 1;
@@ -126,19 +130,20 @@ int runHeadlessSmokeTest(const std::string& mapsDir) {
 
     bool clientReady = false;
     bool gotTwoPlayers = false;
-    for (int step = 0; step < 120; ++step) {
+    bool interpOk = false;
+    for (int step = 0; step < 180; ++step) {
         game::PlayerInputCmd hostCmd{};
-        hostCmd.tick = static_cast<std::uint32_t>(step);
+        hostCmd.tick = static_cast<std::uint32_t>(step + 1);
         hostCmd.moveForward = 1.0f;
         server.submitLocalInput(hostCmd);
 
         if (client.isConnected() && client.hasMap()) {
             clientReady = true;
             game::PlayerInputCmd cliCmd{};
-            cliCmd.tick = static_cast<std::uint32_t>(step);
-            cliCmd.moveForward = 1.0f;
+            cliCmd.moveForward = (step < 110) ? 1.0f : 0.0f;
             if (step == 60) cliCmd.buttons = game::BTN_SHOOT;
-            client.sendInput(cliCmd);
+            if (step == 80) cliCmd.buttons = game::BTN_JUMP;
+            client.stepLocalInput(cliCmd, game::GameSimulation::FIXED_DT);
         }
 
         server.update(game::GameSimulation::FIXED_DT);
@@ -146,20 +151,33 @@ int runHeadlessSmokeTest(const std::string& mapsDir) {
 
         if (client.hasSnapshot() && client.currentSnapshot().players.size() == 2) {
             gotTwoPlayers = true;
+            const game::WorldSnapshot* sA = nullptr;
+            const game::WorldSnapshot* sB = nullptr;
+            float alpha = 0.0f;
+            interpOk = client.sampleInterpolatedSnapshots(sA, sB, alpha);
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
 
-    const bool ok = clientReady && gotTwoPlayers &&
-                    hostId == 1 && client.localPlayerId() == 2 &&
-                    client.mapData().name == cubeMap.name;
+    // Compare predicted client position vs authoritative server position after settling
+    const auto* srvClientState = server.sim().findPlayerState(client.localPlayerId());
+    const float predDrift = srvClientState
+        ? phys3d::distance(client.predictedLocalPosition(), srvClientState->position)
+        : 999.0f;
 
-    std::cout << "[SmokeTest] ENet Loopback OK=" << (ok ? "YES" : "NO")
+    const bool ok = clientReady && gotTwoPlayers && interpOk &&
+                    hostId == 1 && client.localPlayerId() == 2 &&
+                    client.mapData().name == cubeMap.name &&
+                    client.predictionStats().lastAckTick > 0 &&
+                    predDrift < 1.5f;
+
+    std::cout << "[SmokeTest] ENet Lag+Prediction OK=" << (ok ? "YES" : "NO")
               << " | serverTick=" << server.sim().tick()
-              << " | clientTick=" << client.currentSnapshot().tick
-              << " | players=" << client.currentSnapshot().players.size()
-              << " | bodies=" << client.currentSnapshot().bodies.size()
-              << " | map='" << client.mapData().name << "'\n";
+              << " | ackTick=" << client.predictionStats().lastAckTick
+              << " | pending=" << client.predictionStats().pendingInputs
+              << " | reconciles=" << client.predictionStats().reconciliations
+              << " | predDrift=" << predDrift << "m"
+              << " | snapBuf=" << client.snapshotBufferSize() << "\n";
 
     client.disconnect();
     server.stop();
@@ -415,8 +433,8 @@ int main(int argc, char** argv) {
     const double perfFreq = static_cast<double>(SDL_GetPerformanceFrequency());
     float titleTimer = 0.0f;
     int frameCount = 0;
-    std::uint32_t clientInputTick = 0;
     bool clientMapBound = false;
+    bool showNetDebug = false;
     game::WorldSnapshot hostPrevSnap;
     bool hasHostPrevSnap = false;
     float menuOrbitAngle = 0.0f;
@@ -438,6 +456,10 @@ int main(int argc, char** argv) {
         const game::FrameInput input = inputManager.poll(uiBlocksMouse, uiBlocksKeyboard);
         if (input.quit) {
             break;
+        }
+
+        if (input.toggleNetDebugPressed && mode == AppMode::JoinLan) {
+            showNetDebug = !showNetDebug;
         }
 
         if (input.toggleEditorPressed && (mode == AppMode::Solo || mode == AppMode::Editor)) {
@@ -621,28 +643,74 @@ int main(int argc, char** argv) {
                 if (!pauseMenuOpen && (input.mouseDeltaX != 0 || input.mouseDeltaY != 0)) {
                     camera.applyMouseDelta(input.mouseDeltaX, input.mouseDeltaY);
                 }
-                const game::PlayerInputCmd cmd = pauseMenuOpen
-                    ? game::PlayerInputCmd{clientInputTick++, 0.0f, 0.0f, camera.yaw(), camera.pitch(), 0}
-                    : game::makePlayerInputCmd(input, camera, clientInputTick++);
-                netClient.sendInput(cmd);
+                const game::PlayerInputCmd liveCmd = pauseMenuOpen
+                    ? game::PlayerInputCmd{0, 0.0f, 0.0f, camera.yaw(), camera.pitch(), 0}
+                    : game::makePlayerInputCmd(input, camera, 0);
+                netClient.stepLocalInput(liveCmd, frameDt);
             }
 
             mpView.pushEvents(netClient.drainEvents());
             mpView.updateEffects(frameDt);
 
-            if (netClient.hasMap() && netClient.hasSnapshot()) {
-                const float alpha = netClient.snapshotAlpha();
-                mpView.syncLocalCamera(camera, netClient.previousSnapshot(), netClient.currentSnapshot(),
-                                       alpha, netClient.localPlayerId(), frameDt);
-                mpView.render(renderer, camera, netClient.previousSnapshot(), netClient.currentSnapshot(),
-                              alpha, netClient.localPlayerId(), input.windowWidth, input.windowHeight);
+            const game::WorldSnapshot* snapA = nullptr;
+            const game::WorldSnapshot* snapB = nullptr;
+            float interpAlpha = 1.0f;
+            if (netClient.hasMap() && netClient.sampleInterpolatedSnapshots(snapA, snapB, interpAlpha)) {
+                if (netClient.hasPrediction()) {
+                    mpView.syncPredictedCamera(
+                        camera,
+                        netClient.predictedLocalPosition(),
+                        netClient.predictedLocalGravityBasis(),
+                        netClient.currentSnapshot(),
+                        netClient.localPlayerId(),
+                        frameDt
+                    );
+                } else {
+                    mpView.syncLocalCamera(camera, *snapA, *snapB, interpAlpha, netClient.localPlayerId(), frameDt);
+                }
+
+                mpView.render(renderer, camera, *snapA, *snapB, interpAlpha, netClient.localPlayerId(),
+                              input.windowWidth, input.windowHeight);
 
                 drawMultiplayerScoreboard(
                     netClient.currentSnapshot(),
                     netClient.localPlayerId(),
-                    "CLIENT LAN | Ping: " + std::to_string(netClient.pingMs()) + " ms",
+                    "CLIENT LAN | Ping: " + std::to_string(netClient.pingMs()) + " ms (F3: Reseau)",
                     input.windowWidth
                 );
+
+                // Net Debug & Artificial Lag Simulator overlay (F3 or when Pause Menu is open)
+                if (showNetDebug || pauseMenuOpen) {
+                    ImGui::SetNextWindowPos(ImVec2(14.0f, 14.0f), ImGuiCond_Always);
+                    ImGui::SetNextWindowSize(ImVec2(320.0f, 0.0f), ImGuiCond_Always);
+                    ImGui::SetNextWindowBgAlpha(0.78f);
+                    const ImGuiWindowFlags dFlags = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+                                                    ImGuiWindowFlags_NoCollapse |
+                                                    (pauseMenuOpen ? 0 : ImGuiWindowFlags_NoInputs);
+                    if (ImGui::Begin("Reseau & Prediction (F3 / Tab)", nullptr, dFlags)) {
+                        const auto& ps = netClient.predictionStats();
+                        bool predOn = netClient.isPredictionEnabled();
+                        if (ImGui::Checkbox("Prediction Client + Reconciliation", &predOn)) {
+                            netClient.setPredictionEnabled(predOn);
+                        }
+                        float interpMs = netClient.interpDelayMs();
+                        if (ImGui::SliderFloat("Buffer Interp (ms)", &interpMs, 15.0f, 200.0f, "%.0f ms")) {
+                            netClient.setInterpDelayMs(interpMs);
+                        }
+                        ImGui::Separator();
+                        ImGui::TextDisabled("Simulateur de conditions reseau :");
+                        ImGui::SliderFloat("Latence (1-way ms)", &netClient.simConfig().oneWayLatencyMs, 0.0f, 200.0f, "%.0f ms");
+                        ImGui::SliderFloat("Jitter (ms)", &netClient.simConfig().jitterMs, 0.0f, 50.0f, "%.0f ms");
+                        ImGui::SliderFloat("Perte paquets (%%)", &netClient.simConfig().packetLossPct, 0.0f, 20.0f, "%.1f%%");
+                        ImGui::Separator();
+                        ImGui::Text("Ping effectif : %u ms | Buffer : %zu snaps", netClient.pingMs(), netClient.snapshotBufferSize());
+                        ImGui::Text("Inputs en attente : %zu | Ack tick : %u", ps.pendingInputs, ps.lastAckTick);
+                        ImGui::Text("Derniere correction : %.1f cm (%llu total)",
+                                    ps.lastErrorMeters * 100.0f,
+                                    static_cast<unsigned long long>(ps.reconciliations));
+                    }
+                    ImGui::End();
+                }
             } else {
                 renderer.beginFrame(input.windowWidth, input.windowHeight, camera);
                 ImGui::SetNextWindowPos(ImVec2(input.windowWidth * 0.5f, input.windowHeight * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));

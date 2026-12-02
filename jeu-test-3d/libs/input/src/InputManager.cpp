@@ -70,6 +70,10 @@ FrameInput InputManager::poll(bool ignoreGameplayMouse, bool ignoreGameplayKeybo
                 out.toggleEditorPressed = true;
                 continue;
             }
+            if (ev.key.keysym.scancode == SDL_SCANCODE_F3) {
+                out.toggleNetDebugPressed = true;
+                continue;
+            }
             if (ignoreGameplayKeyboard) {
                 continue;
             }

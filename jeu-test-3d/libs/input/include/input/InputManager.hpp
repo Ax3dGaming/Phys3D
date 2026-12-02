@@ -35,6 +35,7 @@ struct FrameInput {
     bool toggleGravityPressed{false};
     bool toggleDebugPressed{false};
     bool toggleEditorPressed{false};
+    bool toggleNetDebugPressed{false};
     bool resetPressed{false};
 };
 
