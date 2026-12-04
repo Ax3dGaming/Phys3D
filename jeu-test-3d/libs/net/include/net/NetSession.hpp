@@ -62,6 +62,7 @@ public:
 
 private:
     void broadcastSnapshot(const WorldSnapshot& snap);
+    void broadcastSnapshotReliable(const WorldSnapshot& snap);
     void broadcastEvents(const std::vector<SimEvent>& events);
 
     _ENetHost* m_host{nullptr};
@@ -77,6 +78,7 @@ private:
     std::unordered_map<_ENetPeer*, PlayerId> m_peerToPlayer;
     float m_accumulator{0.0f};
     std::uint32_t m_ticksSinceSnapshot{0};
+    std::uint16_t m_lastBroadcastRoundId{0};
 
     WorldSnapshot m_latestSnapshot;
     std::vector<SimEvent> m_localEvents;
@@ -172,6 +174,7 @@ private:
     float m_interpDelaySec{0.065f};
     float m_renderServerTime{0.0f};
     bool m_renderClockInit{false};
+    std::uint16_t m_lastRoundId{0};
 
     // Artificial latency / jitter / packet loss simulator
     NetSimConfig m_simCfg{};

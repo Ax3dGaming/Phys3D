@@ -1181,76 +1181,6 @@
         0.0
       ],
       "scale": 0.15000000596046448
-    },
-    {
-      "color": [
-        0.6499999761581421,
-        0.25,
-        0.949999988079071,
-        0.1599999964237213
-      ],
-      "gravity": [
-        -9.8100004196167,
-        0.0,
-        0.0
-      ],
-      "halfExtents": [
-        3.5,
-        9.5,
-        13.0
-      ],
-      "isSphere": false,
-      "mode": "directional",
-      "name": "Piste_Mur_Ouest",
-      "position": [
-        -14.5,
-        11.0,
-        0.0
-      ],
-      "priority": 10,
-      "radialStrength": 18.0,
-      "radius": 5.0,
-      "rotationDeg": [
-        0.0,
-        0.0,
-        0.0
-      ],
-      "scale": 0.30000001192092896
-    },
-    {
-      "color": [
-        0.20000000298023224,
-        0.6000000238418579,
-        0.9800000190734863,
-        0.1599999964237213
-      ],
-      "gravity": [
-        9.8100004196167,
-        0.0,
-        0.0
-      ],
-      "halfExtents": [
-        3.5,
-        9.5,
-        13.0
-      ],
-      "isSphere": false,
-      "mode": "directional",
-      "name": "Piste_Mur_Est",
-      "position": [
-        14.5,
-        11.0,
-        0.0
-      ],
-      "priority": 10,
-      "radialStrength": 18.0,
-      "radius": 5.0,
-      "rotationDeg": [
-        0.0,
-        0.0,
-        0.0
-      ],
-      "scale": 0.30000001192092896
     }
   ],
   "groundColor": [
@@ -1328,32 +1258,32 @@
     {
       "gravityDir": [
         0.0,
-        1.0,
+        -1.0,
         0.0
       ],
-      "name": "Spawn_Plafond",
+      "name": "Spawn_Sol_Est",
       "position": [
-        0.0,
-        20.0,
+        14.0,
+        1.7999999523162842,
         0.0
       ],
       "team": 1,
-      "yawDeg": 0.0
+      "yawDeg": 90.0
     },
     {
       "gravityDir": [
-        -1.0,
         0.0,
+        -1.0,
         0.0
       ],
-      "name": "Spawn_Mur_Ouest",
+      "name": "Spawn_Sol_Ouest",
       "position": [
-        -15.5,
-        11.0,
+        -14.0,
+        1.7999999523162842,
         0.0
       ],
       "team": 0,
-      "yawDeg": 90.0
+      "yawDeg": -90.0
     }
   ],
   "teleporters": [

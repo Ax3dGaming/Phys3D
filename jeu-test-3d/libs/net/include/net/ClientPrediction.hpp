@@ -90,6 +90,7 @@ private:
     float m_grappleCooldown{0.0f};
     float m_dashCooldown{0.0f};
     float m_glideCooldown{0.0f};
+    float m_gravityShiftCooldown{0.0f};
     float m_speedBoostTimer{0.0f};
     float m_staminaBoostTimer{0.0f};
     float m_overdriveTimer{0.0f};

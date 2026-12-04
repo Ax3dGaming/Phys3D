@@ -31,7 +31,7 @@ const char* mutatorDisplayName(RoundMutator m) noexcept {
         case RoundMutator::None:            return "Classique";
         case RoundMutator::MoonGravity:     return "Gravite Lunaire (0.3x)";
         case RoundMutator::PeriodicInvert:  return "Inversion toutes les 15s";
-        case RoundMutator::BouncyBullets:   return "Balles Rebondissantes";
+        case RoundMutator::SniperMode:      return "Sniper 1-Shot (Lunette)";
         case RoundMutator::Recoil3x:        return "Recul x3";
         case RoundMutator::InfiniteGrapple: return "Grappin Turbo Infini";
     }
@@ -148,15 +148,6 @@ void GameSimulation::setupCallbacks() {
             auto dynIt = m_dynamics.find(otherBodyId);
             if (dynIt != m_dynamics.end()) {
                 if (dynIt->second.isExplosiveRocket || dynIt->second.isOddball) return;
-
-                if (dynIt->second.isBouncyBullet) {
-                    if (dynIt->second.ownerId != recIt->second.id && relSpeed > 3.0f) {
-                        recIt->second.pendingImpactDamage = std::max(recIt->second.pendingImpactDamage, 26.0f);
-                        recIt->second.lastAttacker = dynIt->second.ownerId;
-                        recIt->second.lastDamageCause = "Ricochet";
-                    }
-                    return;
-                }
 
                 // Heavy environmental crush kill (e.g. steel spheres / heavy crates falling on gravity inversion!)
                 if (oBody->mass() >= 6.0f && relSpeed > 5.5f) {
@@ -344,10 +335,10 @@ void GameSimulation::updateOddball(float simDt) {
 
 void GameSimulation::loadMap(const MapData& map) {
     m_map = map;
-    reset();
+    reset(false);
 }
 
-void GameSimulation::reset() {
+void GameSimulation::reset(bool keepClock) {
     struct SavedPlayer {
         PlayerId id;
         std::string name;
@@ -355,11 +346,13 @@ void GameSimulation::reset() {
         MapColor color;
         int kills;
         int deaths;
+        std::uint16_t pingMs;
+        std::uint32_t lastProcessedInputTick;
     };
     std::vector<SavedPlayer> saved;
     saved.reserve(m_players.size());
     for (const auto& [id, p] : m_players) {
-        saved.push_back({p.id, p.name, p.isBot, p.color, p.kills, p.deaths});
+        saved.push_back({p.id, p.name, p.isBot, p.color, p.kills, p.deaths, p.pingMs, p.lastProcessedInputTick});
     }
 
     m_world.clear();
@@ -378,8 +371,15 @@ void GameSimulation::reset() {
     m_events.clear();
 
     m_nextNetId = 1;
-    m_tick = 0;
-    m_simTime = 0.0f;
+    if (keepClock) {
+        ++m_roundId;
+        ++m_tick; // Keep server tick strictly monotonic across rounds so LAN clients NEVER drop new-round snapshots!
+        m_simTime += FIXED_DT;
+    } else {
+        m_tick = 0;
+        m_roundId = 1;
+        m_simTime = 0.0f;
+    }
     m_lowGravity = false;
     m_invertedGravity = false;
     m_lastGravityChanger = INVALID_PLAYER_ID;
@@ -395,7 +395,7 @@ void GameSimulation::reset() {
     m_matchRestartTimer = 0.0f;
     m_spawnCursor = 0;
 
-    pickRoundMutator(false);
+    pickRoundMutator(keepClock);
     setupCallbacks();
 
     if (m_map.hasGroundPlane) {
@@ -499,6 +499,9 @@ void GameSimulation::reset() {
         p.color = sp.color;
         p.kills = sp.kills;
         p.deaths = sp.deaths;
+        p.pingMs = sp.pingMs;
+        p.lastProcessedInputTick = sp.lastProcessedInputTick;
+        p.latestInput.tick = sp.lastProcessedInputTick;
 
         RigidBodyDesc desc;
         desc.type = BodyType::Dynamic;
@@ -526,15 +529,13 @@ void GameSimulation::startNewRound() {
         p.weaponUpgraded = false;
         p.killstreakReady = false;
         p.overdriveTimer = 0.0f;
+        p.gravityShiftCooldown = 0.0f;
         p.gravityGunCooldown = 0.0f;
-        p.pulseAmmo = PULSE_MAG_SIZE;
+        p.pulseAmmo = primaryMagSize();
         p.pulseReloadTimer = 0.0f;
         p.oddballScoreAccum = 0.0f;
     }
-    reset();
-    if (m_settings.randomMutators) {
-        pickRoundMutator(true);
-    }
+    reset(true);
     SimEvent ev;
     ev.type = SimEventType::KillFeed;
     ev.color = {0.35f, 0.95f, 0.55f, 1.0f};
@@ -588,6 +589,7 @@ void GameSimulation::respawnPlayer(PlayerRecord& p) {
     p.wasGrounded = true;
     p.lastGroundVel = Vec3::zero();
     p.peakFallSpeed = 0.0f;
+    p.fallDamageImmuneTimer = 2.0f;
     p.grappleActive = false;
     p.gliding = false;
     p.grappleTargetBody = INVALID_BODY_ID;
@@ -595,7 +597,8 @@ void GameSimulation::respawnPlayer(PlayerRecord& p) {
     p.dashCooldown = 0.0f;
     p.meleeCooldown = 0.0f;
     p.glideCooldown = 0.0f;
-    p.pulseAmmo = PULSE_MAG_SIZE;
+    p.gravityShiftCooldown = 0.0f;
+    p.pulseAmmo = primaryMagSize();
     p.pulseReloadTimer = 0.0f;
     p.botReactionTimer = 0.85f;
     p.botFireDelay = 0.65f;
@@ -771,9 +774,13 @@ void GameSimulation::updateBotAI(PlayerRecord& bot, float dt) {
         bot.botAimOffsetYaw = spreadDist(m_rng);
         bot.botAimOffsetPitch = spreadDist(m_rng) * 0.65f;
 
-        const int wRoll = static_cast<int>(m_rng() % 10);
-        bot.weapon = (wRoll < 6) ? WeaponType::PulseRifle
-                   : (wRoll < 8 ? WeaponType::RocketLauncher : WeaponType::GravityDisruptor);
+        if (m_activeMutator == RoundMutator::SniperMode) {
+            bot.weapon = WeaponType::PulseRifle; // Sniper Rifle in Sniper Mode!
+        } else {
+            const int wRoll = static_cast<int>(m_rng() % 10);
+            bot.weapon = (wRoll < 6) ? WeaponType::PulseRifle
+                       : (wRoll < 8 ? WeaponType::RocketLauncher : WeaponType::GravityDisruptor);
+        }
     }
 
     PlayerInputCmd cmd{};
@@ -1165,7 +1172,7 @@ void GameSimulation::triggerVictory(PlayerId winnerId, const std::string& winner
     std::cout << "[VICTOIRE + RALENTI FINAL] " << m_winnerName << " remporte la manche !\n";
 }
 
-void GameSimulation::damagePlayer(PlayerRecord& victim, float amount, PlayerId attacker, const char* cause, bool bypassCooldown) {
+void GameSimulation::damagePlayer(PlayerRecord& victim, float amount, PlayerId attacker, const char* cause, bool bypassCooldown, bool isHeadshot) {
     if (m_matchOver) return;
     // Scale down AI bot damage so training bots feel fair and give players time to react!
     if (attacker != INVALID_PLAYER_ID && attacker != victim.id) {
@@ -1184,6 +1191,7 @@ void GameSimulation::damagePlayer(PlayerRecord& victim, float amount, PlayerId a
         hitEv.actorId = attacker;
         hitEv.flag = killed;
         hitEv.radius = amount;
+        if (isHeadshot) hitEv.text = "HS";
         m_events.push_back(hitEv);
     }
 
@@ -1249,7 +1257,7 @@ void GameSimulation::activateKillstreak(PlayerRecord& shooter) {
     shooter.killstreakReady = false;
     shooter.weaponUpgraded = true;
     shooter.overdriveTimer = 10.0f;
-    shooter.pulseAmmo = PULSE_MAG_SIZE;
+    shooter.pulseAmmo = primaryMagSize();
     shooter.pulseReloadTimer = 0.0f;
     shooter.vitals.heal(40.0f);
     shooter.vitals.restoreStamina(100.0f);
@@ -1309,7 +1317,7 @@ void GameSimulation::fireActiveWeapon(PlayerRecord& shooter) {
 
     switch (shooter.weapon) {
         case WeaponType::PulseRifle:
-            if (m_activeMutator == RoundMutator::BouncyBullets) fireBouncyBullet(shooter);
+            if (m_activeMutator == RoundMutator::SniperMode) fireSniperRifle(shooter);
             else firePulseRifle(shooter);
             break;
         case WeaponType::RocketLauncher:
@@ -1346,7 +1354,7 @@ void GameSimulation::firePulseRifle(PlayerRecord& shooter) {
         : MapColor{0.25f, 0.92f, 1.0f, 1.0f};
 
     RaycastHit hit;
-    const Ray ray(eye, dir, 85.0f);
+    const Ray ray(eye, dir, 110.0f);
     if (m_world.raycast(ray, hit, LAYER_WORLD | LAYER_DYNAMIC | LAYER_PLAYER, false, shooter.bodyId)) {
         m_events.push_back({SimEventType::Laser, eye - up * 0.12f, hit.point, 0.0f, beamCol, shooter.id, false, {}});
 
@@ -1354,10 +1362,21 @@ void GameSimulation::firePulseRifle(PlayerRecord& shooter) {
         if (pIt != m_bodyToPlayer.end()) {
             auto vIt = m_players.find(pIt->second);
             if (vIt != m_players.end() && vIt->second.id != shooter.id) {
-                damagePlayer(vIt->second, 24.0f * dmgBonus, shooter.id, shooter.weaponUpgraded ? "Pulse+" : "Pulse", true);
+                bool isHeadshot = false;
+                if (const RigidBody* vbRO = m_world.getBody(vIt->second.bodyId)) {
+                    const Vec3 vUp = vIt->second.gravityBasis.rotate(Vec3::unitY()).normalized();
+                    const float localHitY = dot(hit.point - vbRO->position(), vUp);
+                    isHeadshot = (localHitY >= 0.48f);
+                }
+                // Headshot deals exact 3/4 HP (75 dmg); bodyshot deals 24 dmg!
+                const float baseDmg = isHeadshot ? 75.0f : 24.0f;
+                const char* cause = isHeadshot
+                    ? (shooter.weaponUpgraded ? "Pulse+ [HS]" : "Pulse [HS]")
+                    : (shooter.weaponUpgraded ? "Pulse+" : "Pulse");
+                damagePlayer(vIt->second, baseDmg * dmgBonus, shooter.id, cause, true, isHeadshot);
                 if (RigidBody* vb = m_world.getBody(vIt->second.bodyId)) {
                     vb->wakeUp();
-                    vb->applyImpulse(dir * 280.0f);
+                    vb->applyImpulse(dir * (isHeadshot ? 360.0f : 280.0f));
                 }
             }
         } else {
@@ -1368,65 +1387,69 @@ void GameSimulation::firePulseRifle(PlayerRecord& shooter) {
             }
         }
     } else {
-        m_events.push_back({SimEventType::Laser, eye - up * 0.12f, ray.pointAt(55.0f), 0.0f, beamCol, shooter.id, false, {}});
+        m_events.push_back({SimEventType::Laser, eye - up * 0.12f, ray.pointAt(65.0f), 0.0f, beamCol, shooter.id, false, {}});
     }
 }
 
-void GameSimulation::fireBouncyBullet(PlayerRecord& shooter) {
+void GameSimulation::fireSniperRifle(PlayerRecord& shooter) {
     if (shooter.pulseReloadTimer > 0.0f) return;
     if (shooter.pulseAmmo <= 0) {
-        shooter.pulseReloadTimer = PULSE_RELOAD_TIME;
+        shooter.pulseReloadTimer = SNIPER_RELOAD_TIME;
         return;
     }
     --shooter.pulseAmmo;
     if (shooter.pulseAmmo <= 0) {
-        shooter.pulseReloadTimer = PULSE_RELOAD_TIME;
+        shooter.pulseReloadTimer = SNIPER_RELOAD_TIME;
     }
 
-    shooter.shootCooldown = 0.24f;
-    shooter.shootCooldownMax = 0.24f;
-    applyRecoil(shooter, 150.0f);
+    const float cdScale = (shooter.weaponUpgraded || shooter.overdriveTimer > 0.0f) ? 0.72f : 1.0f;
+    shooter.shootCooldown = 1.20f * cdScale;
+    shooter.shootCooldownMax = shooter.shootCooldown;
+    applyRecoil(shooter, 240.0f);
 
     const Vec3 eye = playerEyePos(shooter);
     const Vec3 dir = playerAimDir(shooter);
+    const Vec3 up = shooter.gravityBasis.rotate(Vec3::unitY()).normalized();
+    const MapColor beamCol{1.0f, 0.90f, 0.36f, 1.0f};
 
-    RigidBodyDesc b;
-    b.type = BodyType::Dynamic;
-    b.position = eye + dir * 1.25f;
-    b.linearVelocity = dir * 38.0f;
-    b.collider = Collider::makeSphere(0.22f);
-    b.mass = 1.2f;
-    b.gravityScale = 0.35f;
-    b.linearDamping = 0.0f;
-    b.material = Material{0.96f, 0.05f, 0.02f};
-    b.filter = {LAYER_DYNAMIC, LAYER_ALL};
+    RaycastHit hit;
+    const Ray ray(eye, dir, 240.0f);
+    if (m_world.raycast(ray, hit, LAYER_WORLD | LAYER_DYNAMIC | LAYER_PLAYER, false, shooter.bodyId)) {
+        m_events.push_back({SimEventType::Laser, eye - up * 0.08f, hit.point, 0.0f, beamCol, shooter.id, false, {}});
 
-    const BodyId bid = m_world.createBody(b);
-    DynamicRecord dr;
-    dr.netId = m_nextNetId++;
-    dr.bodyId = bid;
-    dr.shape = ShapeType::Sphere;
-    dr.radius = 0.22f;
-    dr.baseColor = {0.20f, 1.0f, 0.72f, 1.0f};
-    dr.color = dr.baseColor;
-    dr.isProjectile = true;
-    dr.isBouncyBullet = true;
-    dr.ownerId = shooter.id;
-    dr.lifetime = 5.0f;
-    m_dynamics[bid] = dr;
-    m_projectiles.push_back(bid);
-
-    if (m_projectiles.size() > 45) {
-        const BodyId oldId = m_projectiles.front();
-        m_projectiles.erase(m_projectiles.begin());
-        m_dynamics.erase(oldId);
-        m_world.destroyBody(oldId);
+        auto pIt = m_bodyToPlayer.find(hit.bodyId);
+        if (pIt != m_bodyToPlayer.end()) {
+            auto vIt = m_players.find(pIt->second);
+            if (vIt != m_players.end() && vIt->second.id != shooter.id) {
+                bool isHeadshot = false;
+                if (const RigidBody* vbRO = m_world.getBody(vIt->second.bodyId)) {
+                    const Vec3 vUp = vIt->second.gravityBasis.rotate(Vec3::unitY()).normalized();
+                    const float localHitY = dot(hit.point - vbRO->position(), vUp);
+                    isHeadshot = (localHitY >= 0.48f);
+                }
+                // Instant-kill Sniper (120 dmg on any hit!)
+                damagePlayer(vIt->second, 120.0f, shooter.id, isHeadshot ? "Sniper [HS]" : "Sniper", true, isHeadshot);
+                if (RigidBody* vb = m_world.getBody(vIt->second.bodyId)) {
+                    vb->wakeUp();
+                    vb->applyImpulse(dir * 520.0f + up * 120.0f);
+                }
+            }
+        } else {
+            damageObject(hit.bodyId, 75.0f, shooter.id);
+            if (RigidBody* body = m_world.getBody(hit.bodyId); body && body->isDynamic()) {
+                body->wakeUp();
+                body->applyImpulseAtPoint(dir * 55.0f + up * 8.0f, hit.point);
+            }
+        }
+    } else {
+        m_events.push_back({SimEventType::Laser, eye - up * 0.08f, ray.pointAt(180.0f), 0.0f, beamCol, shooter.id, false, {}});
     }
 }
 
 void GameSimulation::fireRocketLauncher(PlayerRecord& shooter) {
-    shooter.shootCooldown = 0.75f;
-    shooter.shootCooldownMax = 0.75f;
+    const float cdScale = (shooter.weaponUpgraded || shooter.overdriveTimer > 0.0f) ? 0.78f : 1.0f;
+    shooter.shootCooldown = ROCKET_COOLDOWN * cdScale;
+    shooter.shootCooldownMax = shooter.shootCooldown;
     applyRecoil(shooter, 450.0f); // Strong recoil impulse jumping!
 
     const Vec3 eye = playerEyePos(shooter);
@@ -1491,6 +1514,8 @@ void GameSimulation::fireGravityDisruptor(PlayerRecord& shooter) {
                     const Vec3 curG = m_gravity.computeGravityFor(victim.bodyId, vb->position());
                     const Vec3 flippedG = (curG.lengthSq() > 0.25f) ? (-curG) : Vec3{0.0f, 9.81f, 0.0f};
                     m_gravity.setPersonalGravity(victim.bodyId, flippedG, &m_world);
+                    victim.fallDamageImmuneTimer = 3.5f;
+                    victim.peakFallSpeed = 0.0f;
                     vb->wakeUp();
                     vb->applyImpulse(flippedG.normalized() * 380.0f + dir * 180.0f);
                 }
@@ -1574,7 +1599,7 @@ void GameSimulation::triggerExplosion(PlayerRecord& shooter) {
 }
 
 void GameSimulation::doGravityShift(PlayerRecord& shooter) {
-    if (shooter.pushCooldown > 0.0f) return;
+    if (shooter.gravityShiftCooldown > 0.0f || m_matchOver) return;
 
     const Vec3 eye = playerEyePos(shooter);
     const Vec3 dir = playerAimDir(shooter);
@@ -1584,7 +1609,9 @@ void GameSimulation::doGravityShift(PlayerRecord& shooter) {
     if (!m_world.raycast(Ray(eye, dir, 60.0f), hit, LAYER_WORLD, false, shooter.bodyId)) return;
     if (!shooter.vitals.consumeStamina(m_playerCfg.gravityShiftStaminaCost)) return;
 
-    shooter.pushCooldown = 0.25f;
+    shooter.gravityShiftCooldown = GRAVITY_SHIFT_COOLDOWN;
+    shooter.fallDamageImmuneTimer = 3.5f;
+    shooter.peakFallSpeed = 0.0f;
     const float mag = (m_lowGravity || m_activeMutator == RoundMutator::MoonGravity) ? 3.5f : 9.81f;
     const Vec3 newG = (-hit.normal.normalized()) * mag;
     m_gravity.setPersonalGravity(shooter.bodyId, newG, &m_world);
@@ -1788,6 +1815,10 @@ void GameSimulation::stepTick(float fixedDt) {
             m_invertedGravity = !m_invertedGravity;
             m_lastGravityChanger = INVALID_PLAYER_ID;
             updateGlobalGravity();
+            for (auto& [pid, pr] : m_players) {
+                pr.fallDamageImmuneTimer = 4.0f;
+                pr.peakFallSpeed = 0.0f;
+            }
             SimEvent ev;
             ev.type = SimEventType::KillFeed;
             ev.color = {0.75f, 0.45f, 1.0f, 1.0f};
@@ -1853,12 +1884,14 @@ void GameSimulation::stepTick(float fixedDt) {
         p.dashCooldown = std::max(0.0f, p.dashCooldown - simDt * ((p.staminaBoostTimer > 0.0f || p.overdriveTimer > 0.0f) ? 2.0f : 1.0f));
         p.meleeCooldown = std::max(0.0f, p.meleeCooldown - simDt);
         p.glideCooldown = std::max(0.0f, p.glideCooldown - simDt * ((p.staminaBoostTimer > 0.0f || p.overdriveTimer > 0.0f) ? 2.0f : 1.0f));
+        p.gravityShiftCooldown = std::max(0.0f, p.gravityShiftCooldown - simDt);
         p.gravityGunCooldown = std::max(0.0f, p.gravityGunCooldown - simDt);
+        p.fallDamageImmuneTimer = std::max(0.0f, p.fallDamageImmuneTimer - simDt);
         if (p.pulseReloadTimer > 0.0f) {
             p.pulseReloadTimer -= simDt * (p.overdriveTimer > 0.0f ? 1.5f : 1.0f);
             if (p.pulseReloadTimer <= 0.0f) {
                 p.pulseReloadTimer = 0.0f;
-                p.pulseAmmo = PULSE_MAG_SIZE;
+                p.pulseAmmo = primaryMagSize();
             }
         }
 
@@ -1868,9 +1901,15 @@ void GameSimulation::stepTick(float fixedDt) {
         RigidBody* body = m_world.getBody(p.bodyId);
         if (!body) continue;
 
+        const Vec3 oldUp = p.gravityBasis.rotate(Vec3::unitY()).normalized();
         const Vec3 effG = m_gravity.computeGravityFor(p.bodyId, body->position());
         if (effG.lengthSq() > 0.25f) {
             p.gravityBasis = alignUpQuaternion(p.gravityBasis, (-effG).normalized());
+        }
+        const Vec3 newUp = p.gravityBasis.rotate(Vec3::unitY()).normalized();
+        if (dot(oldUp, newUp) < 0.85f) {
+            p.fallDamageImmuneTimer = std::max(p.fallDamageImmuneTimer, 3.0f);
+            p.peakFallSpeed = 0.0f;
         }
         body->setOrientation(Quat::slerp(body->orientation(), p.gravityBasis, clamp(12.0f * simDt, 0.0f, 1.0f)));
 
@@ -1894,6 +1933,10 @@ void GameSimulation::stepTick(float fixedDt) {
             m_lowGravity = !m_lowGravity;
             m_globalGravityCooldown = GLOBAL_GRAVITY_COOLDOWN;
             updateGlobalGravity();
+            for (auto& [opid, op] : m_players) {
+                op.fallDamageImmuneTimer = 4.0f;
+                op.peakFallSpeed = 0.0f;
+            }
             SimEvent ev;
             ev.type = SimEventType::KillFeed;
             ev.color = {0.35f, 0.88f, 1.0f, 1.0f};
@@ -1905,6 +1948,10 @@ void GameSimulation::stepTick(float fixedDt) {
             m_lastGravityChanger = p.id;
             m_globalGravityCooldown = GLOBAL_GRAVITY_COOLDOWN;
             updateGlobalGravity();
+            for (auto& [opid, op] : m_players) {
+                op.fallDamageImmuneTimer = 4.0f;
+                op.peakFallSpeed = 0.0f;
+            }
             SimEvent ev;
             ev.type = SimEventType::KillFeed;
             ev.color = {0.78f, 0.42f, 1.0f, 1.0f};
@@ -1923,8 +1970,9 @@ void GameSimulation::stepTick(float fixedDt) {
             if (normalSpeed < 0.0f) p.peakFallSpeed = std::max(p.peakFallSpeed, -normalSpeed);
             p.lastGroundVel = Vec3::zero();
         } else if (!p.wasGrounded) {
-            if (p.peakFallSpeed > m_playerCfg.fallDamageThreshold) {
-                const float dmg = (p.peakFallSpeed - m_playerCfg.fallDamageThreshold) * m_playerCfg.fallDamageScale;
+            // Reduced & capped fall damage, and ZERO fall damage after any gravity change!
+            if (p.fallDamageImmuneTimer <= 0.0f && p.peakFallSpeed > m_playerCfg.fallDamageThreshold) {
+                const float dmg = std::min(35.0f, (p.peakFallSpeed - m_playerCfg.fallDamageThreshold) * m_playerCfg.fallDamageScale);
                 damagePlayer(p, dmg, INVALID_PLAYER_ID, "Chute", true);
             }
             p.peakFallSpeed = 0.0f;
@@ -2019,14 +2067,18 @@ void GameSimulation::stepTick(float fixedDt) {
         if (btns & BTN_KILLSTREAK) {
             if (p.killstreakReady) {
                 activateKillstreak(p);
-            } else if (p.pulseReloadTimer <= 0.0f && p.pulseAmmo < PULSE_MAG_SIZE) {
-                p.pulseReloadTimer = PULSE_RELOAD_TIME;
+            } else if (p.pulseReloadTimer <= 0.0f && p.pulseAmmo < primaryMagSize()) {
+                p.pulseReloadTimer = primaryReloadTime();
             }
         }
         if (btns & BTN_MELEE)                                        doMeleeAttack(p);
         if (btns & BTN_SHOOT)                                        fireActiveWeapon(p);
         if ((btns & BTN_GRAVITY_SHIFT) || (btns & BTN_RAYCAST_PUSH)) doGravityShift(p);
-        if (btns & BTN_GRAVITY_RESET)                                m_gravity.clearPersonalGravity(p.bodyId, &m_world);
+        if (btns & BTN_GRAVITY_RESET) {
+            m_gravity.clearPersonalGravity(p.bodyId, &m_world);
+            p.fallDamageImmuneTimer = 3.5f;
+            p.peakFallSpeed = 0.0f;
+        }
         if (btns & BTN_EXPLODE)                                      triggerExplosion(p);
         if (btns & BTN_GRAVITY_VORTEX) {
             if (p.vitals.consumeStamina(20.0f)) {
@@ -2128,6 +2180,7 @@ void GameSimulation::stepTick(float fixedDt) {
 WorldSnapshot GameSimulation::buildSnapshot() const {
     WorldSnapshot snap;
     snap.tick = m_tick;
+    snap.roundId = m_roundId;
     snap.simTime = m_simTime;
     snap.lowGravity = m_lowGravity || (m_activeMutator == RoundMutator::MoonGravity);
     snap.invertedGravity = m_invertedGravity;
@@ -2175,9 +2228,10 @@ WorldSnapshot GameSimulation::buildSnapshot() const {
         ps.dashCooldownRatio = clamp(p.dashCooldown / AIR_DASH_COOLDOWN, 0.0f, 1.0f);
         ps.meleeCooldownRatio = clamp(p.meleeCooldown / MELEE_COOLDOWN, 0.0f, 1.0f);
         ps.glideCooldownRatio = clamp(p.glideCooldown / GLIDE_COOLDOWN, 0.0f, 1.0f);
+        ps.gravityShiftCooldownRatio = clamp(p.gravityShiftCooldown / GRAVITY_SHIFT_COOLDOWN, 0.0f, 1.0f);
         ps.gravityGunCooldownRatio = clamp(p.gravityGunCooldown / GRAVITY_GUN_COOLDOWN, 0.0f, 1.0f);
-        ps.pulseAmmo = static_cast<std::uint8_t>(std::clamp(p.pulseAmmo, 0, PULSE_MAG_SIZE));
-        ps.pulseReloadRatio = clamp(p.pulseReloadTimer / PULSE_RELOAD_TIME, 0.0f, 1.0f);
+        ps.pulseAmmo = static_cast<std::uint8_t>(std::clamp(p.pulseAmmo, 0, primaryMagSize()));
+        ps.pulseReloadRatio = clamp(p.pulseReloadTimer / primaryReloadTime(), 0.0f, 1.0f);
         ps.speedBoostTimer = p.speedBoostTimer;
         ps.staminaBoostTimer = p.staminaBoostTimer;
         ps.overdriveTimer = p.overdriveTimer;
@@ -2279,9 +2333,10 @@ const PlayerNetState* GameSimulation::findPlayerState(PlayerId id) const {
     m_scratchPlayerState.dashCooldownRatio = clamp(p.dashCooldown / AIR_DASH_COOLDOWN, 0.0f, 1.0f);
     m_scratchPlayerState.meleeCooldownRatio = clamp(p.meleeCooldown / MELEE_COOLDOWN, 0.0f, 1.0f);
     m_scratchPlayerState.glideCooldownRatio = clamp(p.glideCooldown / GLIDE_COOLDOWN, 0.0f, 1.0f);
+    m_scratchPlayerState.gravityShiftCooldownRatio = clamp(p.gravityShiftCooldown / GRAVITY_SHIFT_COOLDOWN, 0.0f, 1.0f);
     m_scratchPlayerState.gravityGunCooldownRatio = clamp(p.gravityGunCooldown / GRAVITY_GUN_COOLDOWN, 0.0f, 1.0f);
-    m_scratchPlayerState.pulseAmmo = static_cast<std::uint8_t>(std::clamp(p.pulseAmmo, 0, PULSE_MAG_SIZE));
-    m_scratchPlayerState.pulseReloadRatio = clamp(p.pulseReloadTimer / PULSE_RELOAD_TIME, 0.0f, 1.0f);
+    m_scratchPlayerState.pulseAmmo = static_cast<std::uint8_t>(std::clamp(p.pulseAmmo, 0, primaryMagSize()));
+    m_scratchPlayerState.pulseReloadRatio = clamp(p.pulseReloadTimer / primaryReloadTime(), 0.0f, 1.0f);
     m_scratchPlayerState.speedBoostTimer = p.speedBoostTimer;
     m_scratchPlayerState.staminaBoostTimer = p.staminaBoostTimer;
     m_scratchPlayerState.overdriveTimer = p.overdriveTimer;

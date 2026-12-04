@@ -64,6 +64,7 @@ bool NetServer::start(
     m_localPlayerId = INVALID_PLAYER_ID;
     m_accumulator = 0.0f;
     m_ticksSinceSnapshot = 0;
+    m_lastBroadcastRoundId = 0;
 
     m_sim.setMatchSettings(settings);
     m_sim.loadMap(map);
@@ -131,6 +132,13 @@ void NetServer::broadcastSnapshot(const WorldSnapshot& snap) {
     enet_host_broadcast(m_host, CHANNEL_UNRELIABLE, pkt);
 }
 
+void NetServer::broadcastSnapshotReliable(const WorldSnapshot& snap) {
+    if (!m_host || m_peerToPlayer.empty()) return;
+    const auto bytes = encodeWorldSnapshot(snap);
+    ENetPacket* pkt = enet_packet_create(bytes.data(), bytes.size(), ENET_PACKET_FLAG_RELIABLE);
+    enet_host_broadcast(m_host, CHANNEL_RELIABLE, pkt);
+}
+
 void NetServer::broadcastEvents(const std::vector<SimEvent>& events) {
     if (!m_host || events.empty() || m_peerToPlayer.empty()) return;
     const auto bytes = encodeSimEvents(events);
@@ -145,6 +153,8 @@ void NetServer::update(float frameDt) {
     while (enet_host_service(m_host, &ev, 0) > 0) {
         switch (ev.type) {
             case ENET_EVENT_TYPE_CONNECT: {
+                // Tight peer timeout (5s max instead of 30s) so crashed/dropped clients vanish fast!
+                enet_peer_timeout(ev.peer, 8, 2500, 5000);
                 std::cout << "[NetServer] Connexion entrante (peer=" << ev.peer << ")\n";
                 break;
             }
@@ -154,6 +164,11 @@ void NetServer::update(float frameDt) {
                     if (type == PacketType::ClientHello) {
                         std::string name;
                         if (decodeClientHello(ev.packet->data, ev.packet->dataLength, name)) {
+                            // Guard against duplicate ClientHello from same peer
+                            if (auto existing = m_peerToPlayer.find(ev.peer); existing != m_peerToPlayer.end()) {
+                                m_sim.removePlayer(existing->second);
+                                m_peerToPlayer.erase(existing);
+                            }
                             PlayerId pid = m_sim.addPlayer(name);
                             m_peerToPlayer[ev.peer] = pid;
                             std::cout << "[NetServer] Joueur rejoint : '" << name << "' (ID=" << pid << ")\n";
@@ -162,9 +177,8 @@ void NetServer::update(float frameDt) {
                             ENetPacket* pkt = enet_packet_create(welcome.data(), welcome.size(), ENET_PACKET_FLAG_RELIABLE);
                             enet_peer_send(ev.peer, CHANNEL_RELIABLE, pkt);
 
-                            const auto snapBytes = encodeWorldSnapshot(m_sim.buildSnapshot());
-                            ENetPacket* sPkt = enet_packet_create(snapBytes.data(), snapBytes.size(), ENET_PACKET_FLAG_RELIABLE);
-                            enet_peer_send(ev.peer, CHANNEL_RELIABLE, sPkt);
+                            m_latestSnapshot = m_sim.buildSnapshot();
+                            broadcastSnapshotReliable(m_latestSnapshot);
                         }
                     } else if (type == PacketType::ClientInput) {
                         auto it = m_peerToPlayer.find(ev.peer);
@@ -185,6 +199,8 @@ void NetServer::update(float frameDt) {
                     std::cout << "[NetServer] Joueur deconnecte (ID=" << it->second << ")\n";
                     m_sim.removePlayer(it->second);
                     m_peerToPlayer.erase(it);
+                    m_latestSnapshot = m_sim.buildSnapshot();
+                    broadcastSnapshotReliable(m_latestSnapshot);
                 }
                 break;
             }
@@ -219,7 +235,11 @@ void NetServer::update(float frameDt) {
 
     if (stepped) {
         m_latestSnapshot = m_sim.buildSnapshot();
-        if (m_ticksSinceSnapshot >= 2) {
+        if (m_latestSnapshot.roundId != m_lastBroadcastRoundId) {
+            m_lastBroadcastRoundId = m_latestSnapshot.roundId;
+            m_ticksSinceSnapshot = 0;
+            broadcastSnapshotReliable(m_latestSnapshot);
+        } else if (m_ticksSinceSnapshot >= 2) {
             m_ticksSinceSnapshot = 0;
             broadcastSnapshot(m_latestSnapshot);
         }
@@ -279,8 +299,25 @@ bool NetClient::connect(const std::string& ip, std::uint16_t port, const std::st
 }
 
 void NetClient::disconnect() {
-    if (m_peer) {
-        enet_peer_disconnect_now(m_peer, 0);
+    if (m_peer && m_host) {
+        // Graceful ENet disconnect handshake so server removes our player immediately!
+        enet_peer_disconnect(m_peer, 0);
+        ENetEvent ev;
+        bool acked = false;
+        for (int i = 0; i < 4 && !acked; ++i) {
+            while (enet_host_service(m_host, &ev, 25) > 0) {
+                if (ev.type == ENET_EVENT_TYPE_RECEIVE) {
+                    enet_packet_destroy(ev.packet);
+                } else if (ev.type == ENET_EVENT_TYPE_DISCONNECT) {
+                    acked = true;
+                    break;
+                }
+            }
+        }
+        if (!acked) {
+            enet_peer_disconnect_now(m_peer, 0);
+            enet_host_flush(m_host);
+        }
         m_peer = nullptr;
     }
     if (m_host) {
@@ -298,6 +335,7 @@ void NetClient::disconnect() {
     m_snapshotBuffer.clear();
     m_renderClockInit = false;
     m_renderServerTime = 0.0f;
+    m_lastRoundId = 0;
     m_localClock = 0.0f;
     m_delayedInputs.clear();
     m_delayedSnapshots.clear();
@@ -367,9 +405,20 @@ void NetClient::stepLocalInput(const PlayerInputCmd& liveInput, float frameDt) {
 }
 
 void NetClient::acceptSnapshot(WorldSnapshot snap) {
-    if (!m_snapshotBuffer.empty() && snap.tick <= m_snapshotBuffer.back().tick) {
-        return; // Drop out-of-order older snapshot
+    // Detect round transition (or backward tick jump) so remote clients ALWAYS transition cleanly to the new round!
+    const bool roundChanged = (m_lastRoundId != 0 && snap.roundId != m_lastRoundId);
+    const bool tickWrapped = !m_snapshotBuffer.empty() && (snap.tick + 120 < m_snapshotBuffer.back().tick);
+    if (roundChanged || tickWrapped) {
+        m_snapshotBuffer.clear();
+        m_delayedSnapshots.clear();
+        m_renderClockInit = false;
+        if (m_predictor.isInitialized()) {
+            m_predictor.reset();
+        }
+    } else if (!m_snapshotBuffer.empty() && snap.tick <= m_snapshotBuffer.back().tick) {
+        return; // Drop out-of-order older snapshot from the same round
     }
+    m_lastRoundId = snap.roundId;
 
     if (m_predictionEnabled && m_predictor.isInitialized() && m_localPlayerId != INVALID_PLAYER_ID) {
         m_predictor.reconcile(snap, m_localPlayerId);
@@ -466,14 +515,18 @@ void NetClient::update(float frameDt) {
         }
     }
 
-    // 3. Flush delayed incoming snapshots (preserving order)
+    // 3. Flush delayed incoming snapshots (extract first so acceptSnapshot can safely clear m_delayedSnapshots on round change!)
+    std::vector<WorldSnapshot> readySnaps;
     for (auto it = m_delayedSnapshots.begin(); it != m_delayedSnapshots.end(); ) {
         if (it->deliverAt <= m_localClock) {
-            acceptSnapshot(std::move(it->snap));
+            readySnaps.push_back(std::move(it->snap));
             it = m_delayedSnapshots.erase(it);
         } else {
             ++it;
         }
+    }
+    for (WorldSnapshot& rs : readySnaps) {
+        acceptSnapshot(std::move(rs));
     }
 
     // 4. Advance interpolation clock smoothly toward (latestSimTime - interpDelay)

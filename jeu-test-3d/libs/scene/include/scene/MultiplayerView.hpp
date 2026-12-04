@@ -61,10 +61,14 @@ public:
         float alpha,
         PlayerId localPlayerId,
         int width,
-        int height
+        int height,
+        bool suppressCrosshair = false
     );
 
     [[nodiscard]] const std::deque<KillFeedEntry>& killfeed() const noexcept { return m_killfeed; }
+    [[nodiscard]] float hitmarkerTimer() const noexcept { return m_hitmarkerTimer; }
+    [[nodiscard]] bool hitmarkerIsKill() const noexcept { return m_hitmarkerIsKill; }
+    [[nodiscard]] bool hitmarkerIsHeadshot() const noexcept { return m_hitmarkerIsHeadshot; }
 
 private:
     struct ActiveLaser {
@@ -87,6 +91,7 @@ private:
 
     float m_hitmarkerTimer{0.0f};
     bool m_hitmarkerIsKill{false};
+    bool m_hitmarkerIsHeadshot{false};
 
     float m_time{0.0f};
     bool m_camInitialized{false};

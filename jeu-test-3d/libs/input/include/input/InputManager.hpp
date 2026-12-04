@@ -20,6 +20,7 @@ enum class BindAction : std::size_t {
     AirDash,
     Grapple,
     Shoot,
+    Aim,
     Melee,
     ReloadKillstreak,
     GravityShift,
@@ -67,6 +68,7 @@ struct FrameInput {
     // One-shot & held actions
     bool shootPressed{false};
     bool shootHeld{false};
+    bool aimHeld{false};
     bool meleePressed{false};
     bool killstreakPressed{false};
     bool scoreboardHeld{false};

@@ -41,7 +41,7 @@ enum InputButtons : std::uint16_t {
 };
 
 enum class WeaponType : std::uint8_t {
-    PulseRifle       = 0, // Fast hitscan laser (or bouncy plasma under BouncyBullets mutator!)
+    PulseRifle       = 0, // Fast hitscan laser (or Instant-Kill Scope Sniper under SniperMode mutator!)
     RocketLauncher   = 1, // Explosive physics rocket + recoil/rocket jumping
     GravityDisruptor = 2  // Flips enemy gravity on hit, or spawns 3s Gravity Well Singularity!
 };
@@ -55,7 +55,7 @@ enum class RoundMutator : std::uint8_t {
     None            = 0,
     MoonGravity     = 1,
     PeriodicInvert  = 2,
-    BouncyBullets   = 3,
+    SniperMode      = 3,
     Recoil3x        = 4,
     InfiniteGrapple = 5
 };
@@ -107,8 +107,9 @@ struct PlayerNetState {
     float dashCooldownRatio{0.0f};
     float meleeCooldownRatio{0.0f};
     float glideCooldownRatio{0.0f};
+    float gravityShiftCooldownRatio{0.0f};
     float gravityGunCooldownRatio{0.0f};
-    std::uint8_t pulseAmmo{12};
+    std::uint8_t pulseAmmo{25};
     float pulseReloadRatio{0.0f};
     float speedBoostTimer{0.0f};
     float staminaBoostTimer{0.0f};
@@ -176,6 +177,7 @@ struct SimEvent {
 
 struct WorldSnapshot {
     std::uint32_t tick{0};
+    std::uint16_t roundId{1};
     float simTime{0.0f};
     bool lowGravity{false};
     bool invertedGravity{false};
@@ -206,19 +208,29 @@ class GameSimulation {
 public:
     static constexpr float FIXED_DT = 1.0f / 60.0f;
     static constexpr float GLOBAL_GRAVITY_COOLDOWN = 8.0f;
+    static constexpr float GRAVITY_SHIFT_COOLDOWN = 6.0f;
     static constexpr float AIR_DASH_COOLDOWN = 0.90f;
     static constexpr float AIR_DASH_STAMINA_COST = 25.0f;
     static constexpr float MELEE_COOLDOWN = 0.45f;
     static constexpr float GLIDE_COOLDOWN = 4.0f;
+    static constexpr float ROCKET_COOLDOWN = 1.85f;
     static constexpr float GRAVITY_GUN_COOLDOWN = 30.0f;
-    static constexpr int PULSE_MAG_SIZE = 12;
+    static constexpr int PULSE_MAG_SIZE = 25;
+    static constexpr int SNIPER_MAG_SIZE = 5;
     static constexpr float PULSE_RELOAD_TIME = 1.65f;
+    static constexpr float SNIPER_RELOAD_TIME = 1.80f;
 
     void setMatchSettings(const MatchSettings& settings);
     [[nodiscard]] const MatchSettings& matchSettings() const noexcept { return m_settings; }
 
     void loadMap(const MapData& map);
-    void reset();
+    void reset(bool keepClock = false);
+    [[nodiscard]] int primaryMagSize() const noexcept {
+        return (m_activeMutator == RoundMutator::SniperMode) ? SNIPER_MAG_SIZE : PULSE_MAG_SIZE;
+    }
+    [[nodiscard]] float primaryReloadTime() const noexcept {
+        return (m_activeMutator == RoundMutator::SniperMode) ? SNIPER_RELOAD_TIME : PULSE_RELOAD_TIME;
+    }
     void setFragLimit(int limit) noexcept { m_settings.scoreLimit = limit > 0 ? limit : 10; }
     [[nodiscard]] int fragLimit() const noexcept { return m_settings.scoreLimit; }
 
@@ -267,6 +279,7 @@ private:
         bool wasGrounded{true};
         phys3d::Vec3 lastGroundVel{0.0f, 0.0f, 0.0f};
         float peakFallSpeed{0.0f};
+        float fallDamageImmuneTimer{0.0f};
         WeaponType weapon{WeaponType::PulseRifle};
         float shootCooldown{0.0f};
         float shootCooldownMax{0.22f};
@@ -274,6 +287,7 @@ private:
         float dashCooldown{0.0f};
         float meleeCooldown{0.0f};
         float glideCooldown{0.0f};
+        float gravityShiftCooldown{0.0f};
         float gravityGunCooldown{0.0f};
         int pulseAmmo{PULSE_MAG_SIZE};
         float pulseReloadTimer{0.0f};
@@ -318,7 +332,6 @@ private:
         MapColor color{0.8f, 0.8f, 0.8f, 1.0f};
         bool isProjectile{false};
         bool isExplosiveRocket{false};
-        bool isBouncyBullet{false};
         bool isExplosiveBarrel{false};
         bool isDestructible{false};
         bool isOddball{false};
@@ -385,11 +398,11 @@ private:
     void activateKillstreak(PlayerRecord& shooter);
     void updateGrapple(PlayerRecord& p, phys3d::RigidBody& body, bool grappleHeld, bool jumpPressed, float simDt);
     void damageObject(phys3d::BodyId bodyId, float amount, PlayerId attacker);
-    void damagePlayer(PlayerRecord& victim, float amount, PlayerId attacker, const char* cause, bool bypassCooldown);
+    void damagePlayer(PlayerRecord& victim, float amount, PlayerId attacker, const char* cause, bool bypassCooldown, bool isHeadshot = false);
     void triggerVictory(PlayerId winnerId, const std::string& winnerName);
     void fireActiveWeapon(PlayerRecord& shooter);
     void firePulseRifle(PlayerRecord& shooter);
-    void fireBouncyBullet(PlayerRecord& shooter);
+    void fireSniperRifle(PlayerRecord& shooter);
     void fireRocketLauncher(PlayerRecord& shooter);
     void fireGravityDisruptor(PlayerRecord& shooter);
     void detonateAt(const phys3d::Vec3& center, float radius, float maxDmg, PlayerId attacker, const char* cause);
@@ -408,6 +421,7 @@ private:
     PlayerId m_nextPlayerId{1};
     NetEntityId m_nextNetId{1};
     std::uint32_t m_tick{0};
+    std::uint16_t m_roundId{1};
     float m_simTime{0.0f};
     bool m_lowGravity{false};
     bool m_invertedGravity{false};

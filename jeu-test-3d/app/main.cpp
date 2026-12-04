@@ -132,7 +132,7 @@ int runHeadlessSmokeTest(const std::string& mapsDir) {
         oddCfg.gameMode = game::GameModeType::Oddball;
         oddCfg.scoreLimit = 25;
         oddCfg.randomMutators = false;
-        oddCfg.initialMutator = game::RoundMutator::BouncyBullets;
+        oddCfg.initialMutator = game::RoundMutator::SniperMode;
         oddSim.setMatchSettings(oddCfg);
         oddSim.loadMap(titanMap);
         const game::PlayerId p1 = oddSim.addPlayer("Tester");
@@ -428,57 +428,125 @@ int runHeadlessSmokeTest(const std::string& mapsDir) {
         }
     }
 
-    // 2g. Verify 30s Gravity Gun cooldown, Pulse Rifle 12-round mag/reload & Inverted-Gravity Ceiling Spawn!
+    // 2g. Verify 30s Gravity Gun cd, 6s Gravity Shift cd, 1.85s Rocket cd, 25-round Pulse mag, Headshot 75 dmg, Sniper 1-shot & Inverted Ceiling Spawn!
     {
         game::MapData invMap = game::MapSerializer::createEmptyArena("InvSpawnTest");
+        invMap.spawnPoints.clear();
+        invMap.spawnPoints.push_back({"P1", {0.0f, 1.8f,  4.0f},   0.0f, {0.0f, -1.0f, 0.0f}, 0});
+        invMap.spawnPoints.push_back({"P2", {0.0f, 1.8f, -4.0f}, 180.0f, {0.0f, -1.0f, 0.0f}, 1});
+
         game::GameSimulation invSim;
-        invSim.setMatchSettings({});
+        game::MatchSettings sCfg;
+        sCfg.randomMutators = false;
+        sCfg.initialMutator = game::RoundMutator::None;
+        invSim.setMatchSettings(sCfg);
         invSim.loadMap(invMap);
         const game::PlayerId p1 = invSim.addPlayer("GravTester");
+        const game::PlayerId p2 = invSim.addPlayer("HeadTarget");
+        invSim.stepTick(game::GameSimulation::FIXED_DT); // Sync broadphase AABBs after spawn
 
-        // Fire Gravity Gun -> triggers 30s cooldown & flip global gravity
-        game::PlayerInputCmd cmd{};
-        cmd.tick = 1;
-        cmd.weapon = game::WeaponType::GravityDisruptor;
-        cmd.buttons = game::BTN_SHOOT | game::BTN_INVERT_GLOBAL;
-        invSim.submitInput(p1, cmd);
-        invSim.stepTick(game::GameSimulation::FIXED_DT);
+        // Fire Pulse Rifle right at P2's helmet (+0.72m above center -> Headshot = 75 dmg -> 25 HP left!)
+        {
+            game::PlayerInputCmd hsCmd{};
+            hsCmd.tick = 1;
+            hsCmd.yaw = 0.0f;
+            hsCmd.pitch = 0.0f;
+            hsCmd.weapon = game::WeaponType::PulseRifle;
+            hsCmd.buttons = game::BTN_SHOOT;
+            invSim.submitInput(p1, hsCmd);
+            invSim.stepTick(game::GameSimulation::FIXED_DT);
 
-        const auto* st1 = invSim.findPlayerState(p1);
-        if (!st1 || st1->gravityGunCooldownRatio < 0.95f) {
-            std::cerr << "[SmokeTest] Gravity Gun 30s cooldown failed! ratio="
-                      << (st1 ? st1->gravityGunCooldownRatio : 0.0f) << "\n";
-            return 1;
+            const auto* tSt = invSim.findPlayerState(p2);
+            if (!tSt || !tSt->alive || std::abs(tSt->health - 25.0f) > 1.0f) {
+                std::cerr << "[SmokeTest] Headshot 75 dmg failed! hp=" << (tSt ? tSt->health : -1.0f) << "\n";
+                return 1;
+            }
         }
 
-        // Empty 12-round Pulse Rifle magazine -> must auto-reload and refill back to 12!
-        std::uint32_t tk = 2;
+        // Wait for Pulse Rifle 0.22s fire cooldown to clear before firing Gravity Gun
+        for (int w = 0; w < 16; ++w) {
+            game::PlayerInputCmd idle{};
+            idle.tick = static_cast<std::uint32_t>(2 + w);
+            invSim.submitInput(p1, idle);
+            invSim.stepTick(game::GameSimulation::FIXED_DT);
+        }
+
+        // Test Gravity Shift 6s cooldown + Gravity Gun 30s cooldown + Global invert
+        {
+            game::PlayerInputCmd cmd{};
+            cmd.tick = 20;
+            cmd.yaw = 0.0f;
+            cmd.pitch = 0.35f;
+            cmd.weapon = game::WeaponType::GravityDisruptor;
+            cmd.buttons = game::BTN_SHOOT | game::BTN_GRAVITY_SHIFT | game::BTN_INVERT_GLOBAL;
+            invSim.submitInput(p1, cmd);
+            invSim.stepTick(game::GameSimulation::FIXED_DT);
+
+            const auto* st1 = invSim.findPlayerState(p1);
+            if (!st1 || st1->gravityGunCooldownRatio < 0.95f || st1->gravityShiftCooldownRatio < 0.90f) {
+                std::cerr << "[SmokeTest] Gravity Gun/Shift cooldown failed! gun="
+                          << (st1 ? st1->gravityGunCooldownRatio : 0.0f)
+                          << " shift=" << (st1 ? st1->gravityShiftCooldownRatio : 0.0f) << "\n";
+                return 1;
+            }
+        }
+
+        // Empty 25-round Pulse Rifle magazine -> must auto-reload and refill back to 25!
+        std::uint32_t tk = 21;
         bool sawReload = false;
-        for (int s = 0; s < 330; ++s) {
+        for (int s = 0; s < 560; ++s) {
             game::PlayerInputCmd pCmd{};
             pCmd.tick = tk++;
+            pCmd.yaw = 1.57f;
             pCmd.weapon = game::WeaponType::PulseRifle;
             pCmd.buttons = sawReload ? 0 : game::BTN_SHOOT;
             invSim.submitInput(p1, pCmd);
             invSim.stepTick(game::GameSimulation::FIXED_DT);
             if (const auto* pst = invSim.findPlayerState(p1)) {
                 if (pst->pulseReloadRatio > 0.1f && pst->pulseAmmo == 0) sawReload = true;
+                if (sawReload && pst->pulseReloadRatio <= 0.01f && pst->pulseAmmo == game::GameSimulation::PULSE_MAG_SIZE) {
+                    break;
+                }
             }
         }
         const auto* stReloaded = invSim.findPlayerState(p1);
         if (!sawReload || !stReloaded || stReloaded->pulseAmmo != game::GameSimulation::PULSE_MAG_SIZE) {
-            std::cerr << "[SmokeTest] Pulse Rifle reload failed! sawReload=" << sawReload
+            std::cerr << "[SmokeTest] Pulse Rifle 25-round reload failed! sawReload=" << sawReload
                       << " ammo=" << (stReloaded ? static_cast<int>(stReloaded->pulseAmmo) : -1) << "\n";
             return 1;
         }
 
-        // Add a second player while global gravity is inverted -> must spawn on ceiling (~y=14.8m, up=-Y)!
-        const game::PlayerId p2 = invSim.addPlayer("CeilingSpawn");
-        const auto* st2 = invSim.findPlayerState(p2);
-        const float upY = st2 ? st2->gravityBasis.rotate(phys3d::Vec3::unitY()).y : 1.0f;
-        if (!st2 || st2->position.y < 13.5f || upY > -0.9f) {
+        // Add a third player while global gravity is inverted -> must spawn on ceiling (~y=14.8m, up=-Y)!
+        const game::PlayerId p3 = invSim.addPlayer("CeilingSpawn");
+        const auto* st3 = invSim.findPlayerState(p3);
+        const float upY = st3 ? st3->gravityBasis.rotate(phys3d::Vec3::unitY()).y : 1.0f;
+        if (!st3 || st3->position.y < 13.5f || upY > -0.9f) {
             std::cerr << "[SmokeTest] Inverted ceiling spawn failed! y="
-                      << (st2 ? st2->position.y : 0.0f) << " upY=" << upY << "\n";
+                      << (st3 ? st3->position.y : 0.0f) << " upY=" << upY << "\n";
+            return 1;
+        }
+
+        // Verify Sniper Mode 1-Shot Instant Kill (even on body hit!)
+        game::GameSimulation snipeSim;
+        game::MatchSettings snipeCfg;
+        snipeCfg.randomMutators = false;
+        snipeCfg.initialMutator = game::RoundMutator::SniperMode;
+        snipeSim.setMatchSettings(snipeCfg);
+        snipeSim.loadMap(invMap);
+        const game::PlayerId s1 = snipeSim.addPlayer("Sniper");
+        const game::PlayerId s2 = snipeSim.addPlayer("Target");
+        snipeSim.stepTick(game::GameSimulation::FIXED_DT); // Sync broadphase AABBs after spawn
+        game::PlayerInputCmd snipeCmd{};
+        snipeCmd.tick = 1;
+        snipeCmd.yaw = 0.0f;
+        snipeCmd.pitch = -0.09f; // Bodyshot -> must STILL instant-kill!
+        snipeCmd.weapon = game::WeaponType::PulseRifle;
+        snipeCmd.buttons = game::BTN_SHOOT;
+        snipeSim.submitInput(s1, snipeCmd);
+        snipeSim.stepTick(game::GameSimulation::FIXED_DT);
+        const auto* s2St = snipeSim.findPlayerState(s2);
+        if (!s2St || s2St->alive || s2St->deaths < 1) {
+            std::cerr << "[SmokeTest] Sniper 1-shot kill failed!\n";
             return 1;
         }
     }
@@ -572,24 +640,48 @@ int runHeadlessSmokeTest(const std::string& mapsDir) {
         ? phys3d::distance(client.predictedLocalPosition(), srvClientState->position)
         : 999.0f;
 
-    const bool ok = clientReady && gotThreePlayers && interpOk &&
-                    hostId != game::INVALID_PLAYER_ID &&
-                    client.localPlayerId() != game::INVALID_PLAYER_ID &&
-                    server.sim().botCount() == 1 &&
-                    client.mapData().name == cubeMap.name &&
-                    client.currentSnapshot().activeMutator == game::RoundMutator::InfiniteGrapple &&
-                    client.predictionStats().lastAckTick > 0 &&
-                    predDrift < 1.5f;
+    const bool okBase = clientReady && gotThreePlayers && interpOk &&
+                        hostId != game::INVALID_PLAYER_ID &&
+                        client.localPlayerId() != game::INVALID_PLAYER_ID &&
+                        server.sim().botCount() == 1 &&
+                        client.mapData().name == cubeMap.name &&
+                        client.currentSnapshot().activeMutator == game::RoundMutator::InfiniteGrapple &&
+                        client.predictionStats().lastAckTick > 0 &&
+                        predDrift < 1.5f;
 
-    std::cout << "[SmokeTest] ENet+Bots+Mutators+Grapple OK=" << (ok ? "YES" : "NO")
-              << " | serverTick=" << server.sim().tick()
-              << " | players=" << client.currentSnapshot().players.size()
-              << " | bots=" << server.sim().botCount()
-              << " | ackTick=" << client.predictionStats().lastAckTick
-              << " | predDrift=" << predDrift << "m"
-              << " | snapBuf=" << client.snapshotBufferSize() << "\n";
+    // 3b. Verify LAN Round Restart synchronization (remote client automatically enters Round 2 without deco/reco!)
+    const std::uint16_t roundBefore = client.currentSnapshot().roundId;
+    server.simMutable().reset(true);
+    for (int step = 0; step < 30; ++step) {
+        server.update(game::GameSimulation::FIXED_DT);
+        client.update(game::GameSimulation::FIXED_DT);
+        std::this_thread::sleep_for(std::chrono::milliseconds(3));
+    }
+    const bool roundSyncedOk = (client.currentSnapshot().roundId == roundBefore + 1) &&
+                               (client.currentSnapshot().players.size() == 3);
 
+    // 3c. Verify clean disconnect removes client immediately from server & snapshot (no ghost models / Tab leftovers!)
+    const game::PlayerId disconnectedId = client.localPlayerId();
     client.disconnect();
+    for (int step = 0; step < 20; ++step) {
+        server.update(game::GameSimulation::FIXED_DT);
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    bool ghostFound = false;
+    for (const auto& pl : server.latestSnapshot().players) {
+        if (pl.id == disconnectedId) ghostFound = true;
+    }
+    const bool disconnectCleanOk = !ghostFound && server.sim().playerCount() == 2;
+
+    const bool ok = okBase && roundSyncedOk && disconnectCleanOk;
+
+    std::cout << "[SmokeTest] ENet+RoundSync+CleanDeco+Sniper OK=" << (ok ? "YES" : "NO")
+              << " | serverTick=" << server.sim().tick()
+              << " | roundSync=" << (roundSyncedOk ? "YES" : "NO")
+              << " | cleanDeco=" << (disconnectCleanOk ? "YES" : "NO")
+              << " | ackTick=" << client.predictionStats().lastAckTick
+              << " | predDrift=" << predDrift << "m\n";
+
     server.stop();
     return ok ? 0 : 1;
 }
@@ -814,8 +906,8 @@ void drawTutorialOverlay(const game::ui::UiFonts& fonts, const TutorialState& tu
                 },
                 {
                     "8. Manipulation de la Gravite",
-                    "Clic Droit / V  •  C  •  B / G  •  X",
-                    "Visez un mur ou le plafond + Clic Droit (ou V) pour marcher dessus ! Touche C = Puits de Gravite (3s), B = Inverser gravite, G = Lune, X = Reset.",
+                    "Clic Molette / V  •  C  •  B / G  •  X",
+                    "Visez un mur ou le plafond + Clic Molette (ou V) pour marcher dessus (aucun degat de chute !). C = Puits de Gravite (3s), B = Inverser, G = Lune, X = Reset.",
                     "Astuce : inverser la gravite [B] fait ecraser les spheres d'acier sur les ennemis !"
                 },
                 {
@@ -928,6 +1020,7 @@ void drawKeybindsModal(
             drawBindRow(game::BindAction::AirDash);
             drawBindRow(game::BindAction::Grapple);
             drawBindRow(game::BindAction::Shoot);
+            drawBindRow(game::BindAction::Aim);
             drawBindRow(game::BindAction::Melee);
             drawBindRow(game::BindAction::ReloadKillstreak);
         }
@@ -976,6 +1069,111 @@ void drawKeybindsModal(
     ImGui::End();
 }
 
+void drawSniperScopeHud(
+    const game::ui::UiFonts& fonts,
+    float scopeAlpha,
+    float cdRatio,
+    float reloadRatio,
+    std::uint8_t ammo,
+    bool isHeadshotFlash,
+    float hitmarkerAlpha,
+    int width,
+    int height
+) {
+    if (scopeAlpha <= 0.05f) return;
+    using namespace game::ui;
+
+    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+    const float cx = static_cast<float>(width) * 0.5f;
+    const float cy = static_cast<float>(height) * 0.5f;
+    const float R = std::min(static_cast<float>(width), static_cast<float>(height)) * 0.42f;
+    const float outerR = std::hypot(static_cast<float>(width), static_cast<float>(height));
+
+    // 1. Opaque black vignette mask surrounding the circular scope aperture (64 radial quads)
+    const ImU32 maskCol = toU32(ImVec4(0.01f, 0.02f, 0.04f, 0.97f * scopeAlpha));
+    constexpr int SEGS = 64;
+    for (int i = 0; i < SEGS; ++i) {
+        const float a0 = (static_cast<float>(i) / SEGS) * phys3d::TWO_PI;
+        const float a1 = (static_cast<float>(i + 1) / SEGS) * phys3d::TWO_PI;
+        const ImVec2 p0(cx + std::cos(a0) * R, cy + std::sin(a0) * R);
+        const ImVec2 p1(cx + std::cos(a1) * R, cy + std::sin(a1) * R);
+        const ImVec2 q1(cx + std::cos(a1) * outerR, cy + std::sin(a1) * outerR);
+        const ImVec2 q0(cx + std::cos(a0) * outerR, cy + std::sin(a0) * outerR);
+        dl->AddQuadFilled(p0, p1, q1, q0, maskCol);
+    }
+
+    // 2. Subtle inner optical glass shading & double metallic bezel
+    dl->AddCircle(ImVec2(cx, cy), R - 3.0f, toU32(ImVec4(0.02f, 0.06f, 0.10f, 0.48f * scopeAlpha)), 64, 7.0f);
+    dl->AddCircle(ImVec2(cx, cy), R + 1.5f, toU32(Palette::Gold, 0.65f * scopeAlpha), 64, 2.2f);
+    dl->AddCircle(ImVec2(cx, cy), R + 6.0f, toU32(ImVec4(0.14f, 0.18f, 0.25f, 0.90f * scopeAlpha)), 64, 5.0f);
+
+    // 3. Precision Mil-Dot Crosshair & Thick Outer Stadia Posts
+    const ImU32 hairCol = toU32(ImVec4(0.06f, 0.09f, 0.13f, 0.92f * scopeAlpha));
+    const ImU32 glowCol = toU32(Palette::Cyan, 0.55f * scopeAlpha);
+    const ImU32 postCol = toU32(ImVec4(0.02f, 0.03f, 0.05f, 0.96f * scopeAlpha));
+
+    dl->AddLine(ImVec2(cx - R, cy), ImVec2(cx + R, cy), hairCol, 1.3f);
+    dl->AddLine(ImVec2(cx, cy - R), ImVec2(cx, cy + R), hairCol, 1.3f);
+
+    // Thick outer stadia bars (left, right, bottom)
+    const float postStart = R * 0.40f;
+    dl->AddLine(ImVec2(cx - R, cy), ImVec2(cx - postStart, cy), postCol, 4.2f);
+    dl->AddLine(ImVec2(cx + postStart, cy), ImVec2(cx + R, cy), postCol, 4.2f);
+    dl->AddLine(ImVec2(cx, cy + postStart), ImVec2(cx, cy + R), postCol, 4.2f);
+
+    // Mil-dot rangefinder ticks
+    for (int k = 1; k <= 4; ++k) {
+        const float off = R * (0.085f * static_cast<float>(k));
+        const float tick = (k % 2 == 0) ? 7.5f : 4.5f;
+        dl->AddLine(ImVec2(cx - off, cy - tick), ImVec2(cx - off, cy + tick), hairCol, 1.6f);
+        dl->AddLine(ImVec2(cx + off, cy - tick), ImVec2(cx + off, cy + tick), hairCol, 1.6f);
+        dl->AddLine(ImVec2(cx - tick, cy - off), ImVec2(cx + tick, cy - off), hairCol, 1.6f);
+        dl->AddLine(ImVec2(cx - tick, cy + off), ImVec2(cx + tick, cy + off), hairCol, 1.6f);
+        dl->AddCircleFilled(ImVec2(cx - off, cy), 1.8f, glowCol);
+        dl->AddCircleFilled(ImVec2(cx + off, cy), 1.8f, glowCol);
+        dl->AddCircleFilled(ImVec2(cx, cy + off), 1.8f, glowCol);
+    }
+
+    // Precision central illuminated dot
+    dl->AddCircleFilled(ImVec2(cx, cy), 3.6f, toU32(Palette::Coral, 0.35f * scopeAlpha));
+    dl->AddCircleFilled(ImVec2(cx, cy), 2.1f, toU32(Palette::Coral, 0.98f * scopeAlpha));
+
+    // Hitmarker X inside the scope!
+    if (hitmarkerAlpha > 0.02f) {
+        const ImU32 hmCol = toU32(isHeadshotFlash ? Palette::Gold : Palette::Coral, hitmarkerAlpha);
+        const float a = 7.0f;
+        const float b = 17.0f;
+        dl->AddLine(ImVec2(cx - b, cy - b), ImVec2(cx - a, cy - a), hmCol, 2.5f);
+        dl->AddLine(ImVec2(cx + a, cy - a), ImVec2(cx + b, cy - b), hmCol, 2.5f);
+        dl->AddLine(ImVec2(cx - b, cy + b), ImVec2(cx - a, cy + a), hmCol, 2.5f);
+        dl->AddLine(ImVec2(cx + a, cy + a), ImVec2(cx + b, cy + b), hmCol, 2.5f);
+    }
+
+    // Bolt-action cycle / reload arc around center
+    const float busyRatio = std::max(reloadRatio, cdRatio);
+    if (busyRatio > 0.02f) {
+        const float arcR = 26.0f;
+        dl->PathArcTo(ImVec2(cx, cy), arcR, -phys3d::HALF_PI, -phys3d::HALF_PI + phys3d::TWO_PI * (1.0f - busyRatio), 28);
+        dl->PathStroke(toU32(reloadRatio > 0.02f ? Palette::Amber : Palette::Gold, 0.85f * scopeAlpha), 0, 2.4f);
+    }
+
+    // Optical telemetry readout inside bottom rim of lens
+    ImGui::PushFont(fonts.small);
+    const char* zoomTxt = "OPTIC 3.4x  •  1-SHOT";
+    char ammoTxt[48]{};
+    if (reloadRatio > 0.02f) {
+        std::snprintf(ammoTxt, sizeof(ammoTxt), "RECHARGEMENT %.1fs", reloadRatio * game::GameSimulation::SNIPER_RELOAD_TIME);
+    } else {
+        std::snprintf(ammoTxt, sizeof(ammoTxt), "SNIPER %u/%d", static_cast<unsigned>(ammo), game::GameSimulation::SNIPER_MAG_SIZE);
+    }
+    const ImVec2 zSz = ImGui::CalcTextSize(zoomTxt);
+    const ImVec2 aSz = ImGui::CalcTextSize(ammoTxt);
+    dl->AddText(ImVec2(cx - R * 0.66f, cy + R * 0.56f), toU32(Palette::Cyan, 0.85f * scopeAlpha), zoomTxt);
+    dl->AddText(ImVec2(cx + R * 0.66f - aSz.x, cy + R * 0.56f), toU32(reloadRatio > 0.02f ? Palette::Amber : Palette::Gold, 0.90f * scopeAlpha), ammoTxt);
+    (void)zSz;
+    ImGui::PopFont();
+}
+
 void drawWeaponBarHud(
     const game::ui::UiFonts& fonts,
     const game::InputManager& inputMgr,
@@ -984,9 +1182,11 @@ void drawWeaponBarHud(
     float dashCdRatio,
     float meleeCdRatio,
     float glideCdRatio,
+    float gravShiftCdRatio,
     float gravGunCdRatio,
     std::uint8_t pulseAmmo,
     float pulseReloadRatio,
+    bool sniperMode,
     bool carryingOddball,
     bool weaponUpgraded,
     bool grappleActive,
@@ -1000,25 +1200,28 @@ void drawWeaponBarHud(
                                       ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoInputs |
                                       ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground;
 
-    const float totalW = 580.0f;
+    const float totalW = 630.0f;
     ImGui::SetNextWindowPos(ImVec2(static_cast<float>(width) * 0.5f, static_cast<float>(height) - 12.0f), ImGuiCond_Always, ImVec2(0.5f, 1.0f));
     ImGui::SetNextWindowSize(ImVec2(totalW, 0.0f), ImGuiCond_Always);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(4.0f, 4.0f));
     if (ImGui::Begin("##WeaponBarHUD", nullptr, hudFlags)) {
-        // Top row: 4 dynamic ability chips showing the player's actual custom keybinds!
-        const float chipW = (totalW - 38.0f) * 0.25f;
+        // Top row: 5 dynamic ability chips showing the player's actual custom keybinds!
+        const float chipW = (totalW - 44.0f) / 5.0f;
         const std::string kDash    = "[" + inputMgr.bindingLabel(game::BindAction::AirDash) + "]";
         const std::string kMelee   = "[" + inputMgr.bindingLabel(game::BindAction::Melee) + "]";
         const std::string kGlide   = "[" + inputMgr.bindingLabel(game::BindAction::JumpGlide) + "]";
         const std::string kGrapple = "[" + inputMgr.bindingLabel(game::BindAction::Grapple) + "]";
+        const std::string kGShift  = "[" + inputMgr.bindingLabel(game::BindAction::GravityShift) + "]";
 
         drawAbilityChip(fonts, kDash.c_str(), "Dash", false, dashCdRatio, dashCdRatio * game::GameSimulation::AIR_DASH_COOLDOWN, Palette::Cyan, chipW);
-        ImGui::SameLine(0.0f, 8.0f);
+        ImGui::SameLine(0.0f, 7.0f);
         drawAbilityChip(fonts, kMelee.c_str(), "Lame", false, meleeCdRatio, meleeCdRatio * game::GameSimulation::MELEE_COOLDOWN, Palette::TextPrimary, chipW);
-        ImGui::SameLine(0.0f, 8.0f);
+        ImGui::SameLine(0.0f, 7.0f);
         drawAbilityChip(fonts, kGlide.c_str(), "Planeur", gliding, glideCdRatio, glideCdRatio * game::GameSimulation::GLIDE_COOLDOWN, Palette::Cyan, chipW);
-        ImGui::SameLine(0.0f, 8.0f);
+        ImGui::SameLine(0.0f, 7.0f);
         drawAbilityChip(fonts, kGrapple.c_str(), "Grappin", grappleActive, 0.0f, 0.0f, Palette::Emerald, chipW);
+        ImGui::SameLine(0.0f, 7.0f);
+        drawAbilityChip(fonts, kGShift.c_str(), "GravShift", false, gravShiftCdRatio, gravShiftCdRatio * game::GameSimulation::GRAVITY_SHIFT_COOLDOWN, Palette::Violet, chipW);
 
         ImGui::Dummy(ImVec2(0.0f, 2.0f));
 
@@ -1038,16 +1241,22 @@ void drawWeaponBarHud(
             ImGui::Dummy(ImVec2(w, h));
         } else {
             const float cardW = (totalW - 30.0f) / 3.0f;
+            const int magMax = sniperMode ? game::GameSimulation::SNIPER_MAG_SIZE : game::GameSimulation::PULSE_MAG_SIZE;
+            const float relDur = sniperMode ? game::GameSimulation::SNIPER_RELOAD_TIME : game::GameSimulation::PULSE_RELOAD_TIME;
             char pulseLabel[32]{};
             if (pulseReloadRatio > 0.01f) {
-                std::snprintf(pulseLabel, sizeof(pulseLabel), "RECH. %.1fs", pulseReloadRatio * game::GameSimulation::PULSE_RELOAD_TIME);
+                std::snprintf(pulseLabel, sizeof(pulseLabel), "RECH. %.1fs", pulseReloadRatio * relDur);
+            } else if (sniperMode) {
+                std::snprintf(pulseLabel, sizeof(pulseLabel), "SNIPER %u/%d", static_cast<unsigned>(pulseAmmo), magMax);
             } else {
                 std::snprintf(pulseLabel, sizeof(pulseLabel), "%s %u/%d", weaponUpgraded ? "PULSE+" : "PULSE",
-                              static_cast<unsigned>(pulseAmmo), game::GameSimulation::PULSE_MAG_SIZE);
+                              static_cast<unsigned>(pulseAmmo), magMax);
             }
             const float pulseBarCd = (pulseReloadRatio > 0.01f) ? pulseReloadRatio : (activeWeapon == game::WeaponType::PulseRifle ? cdRatio : 0.0f);
-            const ImVec4 pulseCol = (pulseReloadRatio > 0.01f || pulseAmmo <= 3) ? Palette::Amber : Palette::Cyan;
-            drawWeaponSlotCard(fonts, "1", pulseLabel, activeWeapon == game::WeaponType::PulseRifle, weaponUpgraded && pulseReloadRatio <= 0.01f, pulseCol, pulseBarCd, cardW);
+            const ImVec4 pulseCol = (pulseReloadRatio > 0.01f || pulseAmmo <= (sniperMode ? 1 : 5))
+                ? Palette::Amber
+                : (sniperMode ? Palette::Gold : Palette::Cyan);
+            drawWeaponSlotCard(fonts, "1", pulseLabel, activeWeapon == game::WeaponType::PulseRifle, (weaponUpgraded || sniperMode) && pulseReloadRatio <= 0.01f, pulseCol, pulseBarCd, cardW);
             ImGui::SameLine(0.0f, 8.0f);
             drawWeaponSlotCard(fonts, "2", weaponUpgraded ? "ROCKET+" : "ROCKET", activeWeapon == game::WeaponType::RocketLauncher, weaponUpgraded, Palette::Amber, activeWeapon == game::WeaponType::RocketLauncher ? cdRatio : 0.0f, cardW);
             ImGui::SameLine(0.0f, 8.0f);
@@ -1063,8 +1272,8 @@ void drawWeaponBarHud(
 
         ImGui::PushFont(fonts.small);
         const std::string hintStr =
+            inputMgr.bindingLabel(game::BindAction::Aim) + (sniperMode ? ": Lunette  |  " : ": Viser  |  ") +
             inputMgr.bindingLabel(game::BindAction::ReloadKillstreak) + ": Recharger  |  " +
-            inputMgr.bindingLabel(game::BindAction::GravityShift) + ": GravShift  |  " +
             inputMgr.bindingLabel(game::BindAction::GravityWell) + ": Puits 3s  |  " +
             inputMgr.bindingLabel(game::BindAction::Scoreboard) + ": Scores  |  Esc: Pause" +
             (soloHint ? "  |  F2: Edit" : "");
@@ -1248,7 +1457,8 @@ void drawMultiplayerOverlays(
     int width,
     int height,
     bool showFullScoreboard,
-    bool isSolo = false
+    bool isSolo = false,
+    float sniperScopeAlpha = 0.0f
 ) {
     using namespace game::ui;
     const ImGuiWindowFlags hudFlags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
@@ -1380,8 +1590,10 @@ void drawMultiplayerOverlays(
     float dashCdRatio = 0.0f;
     float meleeCdRatio = 0.0f;
     float glideCdRatio = 0.0f;
+    float gravShiftCdRatio = 0.0f;
     float gravGunCdRatio = 0.0f;
-    std::uint8_t pulseAmmo = game::GameSimulation::PULSE_MAG_SIZE;
+    const bool sniperMode = (snap.activeMutator == game::RoundMutator::SniperMode);
+    std::uint8_t pulseAmmo = sniperMode ? game::GameSimulation::SNIPER_MAG_SIZE : game::GameSimulation::PULSE_MAG_SIZE;
     float pulseReloadRatio = 0.0f;
     float speedBuff = 0.0f;
     float staminaBuff = 0.0f;
@@ -1397,6 +1609,7 @@ void drawMultiplayerOverlays(
             dashCdRatio = p.dashCooldownRatio;
             meleeCdRatio = p.meleeCooldownRatio;
             glideCdRatio = p.glideCooldownRatio;
+            gravShiftCdRatio = p.gravityShiftCooldownRatio;
             gravGunCdRatio = p.gravityGunCooldownRatio;
             pulseAmmo = p.pulseAmmo;
             pulseReloadRatio = p.pulseReloadRatio;
@@ -1410,6 +1623,26 @@ void drawMultiplayerOverlays(
             gliding = p.gliding;
             break;
         }
+    }
+
+    // Optical Sniper Scope (Lunette) overlay when aiming in Sniper Mode!
+    const float hmAlpha = phys3d::clamp(view.hitmarkerTimer() / 0.18f, 0.0f, 1.0f);
+    if (sniperScopeAlpha > 0.05f) {
+        drawSniperScopeHud(fonts, sniperScopeAlpha, cdRatio, pulseReloadRatio, pulseAmmo, view.hitmarkerIsHeadshot(), hmAlpha, width, height);
+    }
+
+    // Punchy HEADSHOT confirmation badge below crosshair!
+    if (view.hitmarkerTimer() > 0.02f && view.hitmarkerIsHeadshot()) {
+        ImDrawList* dl = ImGui::GetForegroundDrawList();
+        const float a = phys3d::clamp(view.hitmarkerTimer() / 0.22f, 0.0f, 1.0f);
+        const char* hsTxt = view.hitmarkerIsKill() ? "HEADSHOT KILL !" : "HEADSHOT ! (-75 PV)";
+        ImGui::PushFont(fonts.bold);
+        const ImVec2 sz = ImGui::CalcTextSize(hsTxt);
+        const float tx = static_cast<float>(width) * 0.5f - sz.x * 0.5f;
+        const float ty = static_cast<float>(height) * 0.5f + 26.0f;
+        dl->AddText(ImVec2(tx + 1.0f, ty + 1.0f), toU32(ImVec4(0.0f, 0.0f, 0.0f, 0.85f * a)), hsTxt);
+        dl->AddText(ImVec2(tx, ty), toU32(view.hitmarkerIsKill() ? Palette::Coral : Palette::Gold, a), hsTxt);
+        ImGui::PopFont();
     }
     if (speedBuff > 0.05f || staminaBuff > 0.05f || overdriveBuff > 0.05f || myKsReady || myStreak >= 3) {
         ImGui::SetNextWindowPos(ImVec2(static_cast<float>(width) * 0.5f, static_cast<float>(height) - 122.0f), ImGuiCond_Always, ImVec2(0.5f, 1.0f));
@@ -1449,7 +1682,7 @@ void drawMultiplayerOverlays(
         ImGui::PopStyleVar();
     }
     const bool carryingOddball = (snap.gameMode == game::GameModeType::Oddball && snap.oddballCarrierId == localId);
-    drawWeaponBarHud(fonts, inputMgr, activeWeapon, cdRatio, dashCdRatio, meleeCdRatio, glideCdRatio, gravGunCdRatio, pulseAmmo, pulseReloadRatio, carryingOddball, myUpgraded, grappleActive, gliding, width, height, isSolo);
+    drawWeaponBarHud(fonts, inputMgr, activeWeapon, cdRatio, dashCdRatio, meleeCdRatio, glideCdRatio, gravShiftCdRatio, gravGunCdRatio, pulseAmmo, pulseReloadRatio, sniperMode, carryingOddball, myUpgraded, grappleActive, gliding, width, height, isSolo);
 
     // 4. Full Center Scoreboard when holding TAB (or at match end!)
     if (showFullScoreboard || (snap.matchOver && !snap.slowMoActive)) {
@@ -1853,6 +2086,29 @@ int main(int argc, char** argv) {
     bool showNetDebug = false;
     bool showKeybindsModal = false;
     game::WeaponType activeWeapon = game::WeaponType::PulseRifle;
+    float currentFovDeg = 68.0f;
+    float sniperScopeBlend = 0.0f;
+
+    auto updateAdsAndScope = [&](const game::WorldSnapshot& snap, game::PlayerId lid, bool allowAim, float dt) {
+        bool alive = false;
+        for (const auto& p : snap.players) {
+            if (p.id == lid) { alive = p.alive; break; }
+        }
+        const bool carryingOrb = (snap.gameMode == game::GameModeType::Oddball && snap.oddballCarrierId == lid);
+        const bool aiming = allowAim && alive && !carryingOrb;
+        const bool sniperScoped = aiming &&
+                                  (snap.activeMutator == game::RoundMutator::SniperMode) &&
+                                  (activeWeapon == game::WeaponType::PulseRifle);
+
+        const float targetFov = sniperScoped ? 20.0f : (aiming ? 46.0f : 68.0f);
+        const float targetScope = sniperScoped ? 1.0f : 0.0f;
+        const float rate = phys3d::clamp(1.0f - std::exp(-16.0f * dt), 0.0f, 1.0f);
+        currentFovDeg += (targetFov - currentFovDeg) * rate;
+        sniperScopeBlend += (targetScope - sniperScopeBlend) * rate;
+        camera.setFov(currentFovDeg);
+        camera.setSensitivity(0.0024f * (currentFovDeg / 68.0f));
+    };
+
     game::WorldSnapshot hostPrevSnap;
     bool hasHostPrevSnap = false;
     float menuOrbitAngle = 0.0f;
@@ -1912,6 +2168,10 @@ int main(int argc, char** argv) {
 
         // ==================== MAIN MENU (Modern 2-Column Glassmorphism Dashboard) ====================
         if (mode == AppMode::MainMenu) {
+            currentFovDeg = 68.0f;
+            sniperScopeBlend = 0.0f;
+            camera.setFov(currentFovDeg);
+            camera.setSensitivity(0.0024f);
             using namespace game::ui;
             lanScanner.update(frameDt);
             menuOrbitAngle += frameDt * 0.18f;
@@ -2042,7 +2302,7 @@ int main(int argc, char** argv) {
                         "Classique (Aucun)",
                         "Gravite Lunaire (0.3x)",
                         "Inversion toutes les 15s",
-                        "Balles Rebondissantes",
+                        "Sniper 1-Shot (Lunette)",
                         "Recul x3 (Rocket Jump !)",
                         "Grappin Turbo Infini"
                     };
@@ -2166,10 +2426,10 @@ int main(int argc, char** argv) {
                                                + inputManager.bindingLabel(game::BindAction::MoveBackward)
                                                + inputManager.bindingLabel(game::BindAction::MoveRight);
                     keyRow(moveKeys,                                                      "Deplacer",     "1 / 2 / 3", "Armes");
-                    keyRow(inputManager.bindingLabel(game::BindAction::JumpGlide),        "Saut/Planeur", inputManager.bindingLabel(game::BindAction::GravityShift), "GravShift");
-                    keyRow(inputManager.bindingLabel(game::BindAction::AirDash),          "Air Dash",     inputManager.bindingLabel(game::BindAction::Melee),        "Couteau");
-                    keyRow(inputManager.bindingLabel(game::BindAction::Grapple),          "Grappin",      inputManager.bindingLabel(game::BindAction::GravityWell),  "Puits 3s");
-                    keyRow(inputManager.bindingLabel(game::BindAction::ReloadKillstreak), "Rech./Salve",  inputManager.bindingLabel(game::BindAction::Scoreboard),   "Scores");
+                    keyRow(inputManager.bindingLabel(game::BindAction::Aim),              "Viser/Lunette", inputManager.bindingLabel(game::BindAction::GravityShift), "GravShift");
+                    keyRow(inputManager.bindingLabel(game::BindAction::JumpGlide),        "Saut/Planeur",  inputManager.bindingLabel(game::BindAction::Melee),        "Couteau");
+                    keyRow(inputManager.bindingLabel(game::BindAction::AirDash),          "Air Dash",      inputManager.bindingLabel(game::BindAction::Grapple),      "Grappin");
+                    keyRow(inputManager.bindingLabel(game::BindAction::ReloadKillstreak), "Rech./Salve",   inputManager.bindingLabel(game::BindAction::Scoreboard),   "Scores");
 
                     // Keybinds & Quit buttons anchored cleanly at bottom of right card
                     const float remY = ImGui::GetContentRegionAvail().y;
@@ -2223,9 +2483,10 @@ int main(int argc, char** argv) {
             }
 
             const float alpha = phys3d::clamp(soloAccumulator / game::GameSimulation::FIXED_DT, 0.0f, 1.0f);
+            updateAdsAndScope(soloCurrSnap, soloPlayerId, input.aimHeld && !pauseMenuOpen, frameDt);
             mpView.syncLocalCamera(camera, soloPrevSnap, soloCurrSnap, alpha, soloPlayerId, frameDt);
             mpView.render(renderer, camera, soloPrevSnap, soloCurrSnap, alpha, soloPlayerId,
-                          input.windowWidth, input.windowHeight);
+                          input.windowWidth, input.windowHeight, sniperScopeBlend > 0.35f);
 
             drawMultiplayerOverlays(
                 uiFonts,
@@ -2239,7 +2500,8 @@ int main(int argc, char** argv) {
                 input.windowWidth,
                 input.windowHeight,
                 input.scoreboardHeld && !pauseMenuOpen,
-                true
+                true,
+                sniperScopeBlend
             );
             if (tutorialState.active && !pauseMenuOpen) {
                 drawTutorialOverlay(uiFonts, tutorialState);
@@ -2279,9 +2541,10 @@ int main(int argc, char** argv) {
 
             mpView.pushEvents(netServer.drainLocalEvents(), netServer.localPlayerId());
             mpView.updateEffects(frameDt);
+            updateAdsAndScope(currSnap, netServer.localPlayerId(), input.aimHeld && !pauseMenuOpen, frameDt);
             mpView.syncLocalCamera(camera, hostPrevSnap, currSnap, 1.0f, netServer.localPlayerId(), frameDt);
             mpView.render(renderer, camera, hostPrevSnap, currSnap, 1.0f, netServer.localPlayerId(),
-                          input.windowWidth, input.windowHeight);
+                          input.windowWidth, input.windowHeight, sniperScopeBlend > 0.35f);
 
             drawMultiplayerOverlays(
                 uiFonts,
@@ -2295,7 +2558,8 @@ int main(int argc, char** argv) {
                 input.windowWidth,
                 input.windowHeight,
                 input.scoreboardHeld && !pauseMenuOpen,
-                false
+                false,
+                sniperScopeBlend
             );
         }
         // ==================== JOIN LAN (CLIENT) ====================
@@ -2337,8 +2601,9 @@ int main(int argc, char** argv) {
                     mpView.syncLocalCamera(camera, *snapA, *snapB, interpAlpha, netClient.localPlayerId(), frameDt);
                 }
 
+                updateAdsAndScope(netClient.currentSnapshot(), netClient.localPlayerId(), input.aimHeld && !pauseMenuOpen, frameDt);
                 mpView.render(renderer, camera, *snapA, *snapB, interpAlpha, netClient.localPlayerId(),
-                              input.windowWidth, input.windowHeight);
+                              input.windowWidth, input.windowHeight, sniperScopeBlend > 0.35f);
 
                 drawMultiplayerOverlays(
                     uiFonts,
@@ -2352,7 +2617,8 @@ int main(int argc, char** argv) {
                     input.windowWidth,
                     input.windowHeight,
                     input.scoreboardHeld && !pauseMenuOpen,
-                    false
+                    false,
+                    sniperScopeBlend
                 );
 
                 // Net Debug & Artificial Lag Simulator overlay (F3 or when Pause Menu is open)

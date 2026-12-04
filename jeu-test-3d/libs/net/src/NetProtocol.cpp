@@ -138,6 +138,7 @@ std::vector<std::uint8_t> encodeWorldSnapshot(const WorldSnapshot& snap) {
     w.buf.reserve(512 + snap.players.size() * 96 + snap.bodies.size() * 72);
     w.write(static_cast<std::uint8_t>(PacketType::WorldSnapshot));
     w.write(snap.tick);
+    w.write(snap.roundId);
     w.write(snap.simTime);
     const std::uint8_t flags = static_cast<std::uint8_t>(
         (snap.lowGravity ? 1u : 0u) |
@@ -190,6 +191,7 @@ std::vector<std::uint8_t> encodeWorldSnapshot(const WorldSnapshot& snap) {
         w.write(p.dashCooldownRatio);
         w.write(p.meleeCooldownRatio);
         w.write(p.glideCooldownRatio);
+        w.write(p.gravityShiftCooldownRatio);
         w.write(p.gravityGunCooldownRatio);
         w.write(p.pulseAmmo);
         w.write(p.pulseReloadRatio);
@@ -257,7 +259,7 @@ bool decodeWorldSnapshot(const std::uint8_t* data, std::size_t size, WorldSnapsh
     std::uint8_t gameMode = 0;
     std::uint8_t mutator = 0;
     std::int16_t fragLimit = 10;
-    if (!r.read(snap.tick) || !r.read(snap.simTime) || !r.read(flags) || !r.read(snap.globalGravityCooldown) ||
+    if (!r.read(snap.tick) || !r.read(snap.roundId) || !r.read(snap.simTime) || !r.read(flags) || !r.read(snap.globalGravityCooldown) ||
         !r.read(gameMode) || !r.read(mutator) || !r.read(snap.mutatorCountdown) || !r.read(snap.oddballCarrierId) ||
         !r.read(fragLimit) || !r.read(snap.winnerId) || !r.readString(snap.winnerName, 64) ||
         !r.read(snap.matchRestartTimer)) {
@@ -285,7 +287,7 @@ bool decodeWorldSnapshot(const std::uint8_t* data, std::size_t size, WorldSnapsh
             !r.read(p.damageFlash) || !r.read(p.healFlash) ||
             !r.read(pFlags) || !r.readVec3(p.grappleAnchor) || !r.read(weap) || !r.read(p.weaponCooldownRatio) ||
             !r.read(p.dashCooldownRatio) || !r.read(p.meleeCooldownRatio) || !r.read(p.glideCooldownRatio) ||
-            !r.read(p.gravityGunCooldownRatio) || !r.read(p.pulseAmmo) || !r.read(p.pulseReloadRatio) ||
+            !r.read(p.gravityShiftCooldownRatio) || !r.read(p.gravityGunCooldownRatio) || !r.read(p.pulseAmmo) || !r.read(p.pulseReloadRatio) ||
             !r.read(p.speedBoostTimer) || !r.read(p.staminaBoostTimer) || !r.read(p.overdriveTimer) ||
             !r.read(kills) || !r.read(deaths) || !r.read(curStreak) || !r.read(bestStreak) || !r.read(p.pingMs) ||
             !r.readColor(p.color)) {

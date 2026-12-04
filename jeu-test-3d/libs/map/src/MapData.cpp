@@ -635,19 +635,7 @@ MapData MapSerializer::createSandboxArena() {
     map.utilityZones.push_back({"Zone_Danger", UtilityZoneType::Hazard, {-6.5f, 0.22f, 8.5f}, {1.6f, 0.22f, 1.6f}, Vec3::zero(), 28.0f, {0.95f, 0.14f, 0.12f, 0.52f}});
     map.utilityZones.push_back({"Zone_Soin", UtilityZoneType::Heal, {6.5f, 0.22f, 8.5f}, {1.6f, 0.22f, 1.6f}, Vec3::zero(), 35.0f, {0.12f, 0.88f, 0.86f, 0.48f}});
 
-    // Gravity Zones
-    {
-        MapGravityZone gz;
-        gz.name = "Zone_Mur_Ouest";
-        gz.isSphere = false;
-        gz.position = {-19.5f, 6.5f, -4.0f};
-        gz.halfExtents = {4.5f, 6.5f, 8.5f};
-        gz.mode = GravityZoneMode::Directional;
-        gz.gravity = {-9.81f, 0.0f, 0.0f};
-        gz.priority = 10;
-        gz.color = {0.62f, 0.24f, 0.95f, 0.18f};
-        map.gravityZones.push_back(std::move(gz));
-    }
+    // Updraft Gravity Column (wall gravity zones removed)
     {
         MapGravityZone gz;
         gz.name = "Colonne_Ascendante";
@@ -672,11 +660,11 @@ MapData MapSerializer::createGravityCubeArena() {
     map.groundY = 0.0f;
     map.groundColor = {0.32f, 0.36f, 0.44f, 1.0f};
 
-    // 4 multi-orientation arena spawns (floor, ceiling, west wall, east wall!)
-    map.spawnPoints.push_back({"Spawn_Sol_Sud",    {0.0f, 1.8f, 14.0f},  0.0f,   {0.0f, -1.0f, 0.0f}, 0});
-    map.spawnPoints.push_back({"Spawn_Sol_Nord",   {0.0f, 1.8f, -14.0f}, 180.0f, {0.0f, -1.0f, 0.0f}, 1});
-    map.spawnPoints.push_back({"Spawn_Plafond",    {0.0f, 20.0f, 0.0f},  0.0f,   {0.0f,  1.0f, 0.0f}, 1});
-    map.spawnPoints.push_back({"Spawn_Mur_Ouest",  {-15.5f, 11.0f, 0.0f}, 90.0f, {-1.0f, 0.0f, 0.0f}, 0});
+    // 4 symmetric floor spawns (auto-adapt to ceiling when global gravity is inverted!)
+    map.spawnPoints.push_back({"Spawn_Sol_Sud",    {  0.0f, 1.8f,  14.0f},   0.0f, {0.0f, -1.0f, 0.0f}, 0});
+    map.spawnPoints.push_back({"Spawn_Sol_Nord",   {  0.0f, 1.8f, -14.0f}, 180.0f, {0.0f, -1.0f, 0.0f}, 1});
+    map.spawnPoints.push_back({"Spawn_Sol_Est",    { 14.0f, 1.8f,   0.0f},  90.0f, {0.0f, -1.0f, 0.0f}, 1});
+    map.spawnPoints.push_back({"Spawn_Sol_Ouest",  {-14.0f, 1.8f,   0.0f}, -90.0f, {0.0f, -1.0f, 0.0f}, 0});
 
     const float halfS = 18.0f;
     const float h = 22.0f;
@@ -779,7 +767,7 @@ MapData MapSerializer::createGravityCubeArena() {
         map.blocks.push_back(std::move(c));
     }
 
-    // Central Low-G / Zero-G Core
+    // Central Low-G / Zero-G Core (wall gravity strips removed)
     {
         MapGravityZone core;
         core.name = "Coeur_Faible_Gravite";
@@ -791,32 +779,6 @@ MapData MapSerializer::createGravityCubeArena() {
         core.priority = 15;
         core.color = {0.20f, 0.85f, 0.95f, 0.16f};
         map.gravityZones.push_back(std::move(core));
-    }
-    // West wall gravity strip
-    {
-        MapGravityZone w;
-        w.name = "Piste_Mur_Ouest";
-        w.isSphere = false;
-        w.position = {-14.5f, 11.0f, 0.0f};
-        w.halfExtents = {3.5f, 9.5f, 13.0f};
-        w.mode = GravityZoneMode::Directional;
-        w.gravity = {-9.81f, 0.0f, 0.0f};
-        w.priority = 10;
-        w.color = {0.65f, 0.25f, 0.95f, 0.16f};
-        map.gravityZones.push_back(std::move(w));
-    }
-    // East wall gravity strip
-    {
-        MapGravityZone e;
-        e.name = "Piste_Mur_Est";
-        e.isSphere = false;
-        e.position = {14.5f, 11.0f, 0.0f};
-        e.halfExtents = {3.5f, 9.5f, 13.0f};
-        e.mode = GravityZoneMode::Directional;
-        e.gravity = {9.81f, 0.0f, 0.0f};
-        e.priority = 10;
-        e.color = {0.20f, 0.60f, 0.98f, 0.16f};
-        map.gravityZones.push_back(std::move(e));
     }
 
     // Utility Pads
@@ -1035,8 +997,7 @@ MapData MapSerializer::createTitanArena() {
         map.blocks.push_back(std::move(c));
     }
 
-    // 8. Massive Gravity Zones
-    // Huge Central Zero-G Reactor Core
+    // 8. Central Zero-G Reactor Core (wall/ceiling auto-gravity strips removed)
     {
         MapGravityZone core;
         core.name = "Coeur_Reacteur_ZeroG";
@@ -1048,45 +1009,6 @@ MapData MapSerializer::createTitanArena() {
         core.priority = 15;
         core.color = {0.18f, 0.88f, 0.96f, 0.15f};
         map.gravityZones.push_back(std::move(core));
-    }
-    // West Wall 72m Gravity Highway
-    {
-        MapGravityZone w;
-        w.name = "Autoroute_Mur_Ouest";
-        w.isSphere = false;
-        w.position = {-43.0f, 24.0f, 0.0f};
-        w.halfExtents = {5.0f, 20.0f, 36.0f};
-        w.mode = GravityZoneMode::Directional;
-        w.gravity = {-9.81f, 0.0f, 0.0f};
-        w.priority = 10;
-        w.color = {0.65f, 0.25f, 0.95f, 0.14f};
-        map.gravityZones.push_back(std::move(w));
-    }
-    // East Wall 72m Gravity Highway
-    {
-        MapGravityZone e;
-        e.name = "Autoroute_Mur_Est";
-        e.isSphere = false;
-        e.position = {43.0f, 24.0f, 0.0f};
-        e.halfExtents = {5.0f, 20.0f, 36.0f};
-        e.mode = GravityZoneMode::Directional;
-        e.gravity = {9.81f, 0.0f, 0.0f};
-        e.priority = 10;
-        e.color = {0.20f, 0.60f, 0.98f, 0.14f};
-        map.gravityZones.push_back(std::move(e));
-    }
-    // Inverted Ceiling Sky-Deck Zone
-    {
-        MapGravityZone c;
-        c.name = "Zone_Plafond_Inverse";
-        c.isSphere = false;
-        c.position = {0.0f, 43.0f, 0.0f};
-        c.halfExtents = {20.0f, 5.0f, 20.0f};
-        c.mode = GravityZoneMode::Directional;
-        c.gravity = {0.0f, 9.81f, 0.0f};
-        c.priority = 12;
-        c.color = {0.88f, 0.30f, 0.82f, 0.15f};
-        map.gravityZones.push_back(std::move(c));
     }
 
     // 9. Utility Zones: 4 Mega Jump Pads, 4 Heal Pads & Central Reactor Hazard Pit
@@ -1228,19 +1150,8 @@ MapData MapSerializer::createTutorialArena() {
         map.blocks.push_back(std::move(sp));
     }
 
-    // 7. Wall Gravity Zone on West Wall + Central Low-G Zone
+    // 7. Central Low-G Zone (wall gravity strip removed)
     {
-        MapGravityZone wallZ;
-        wallZ.name = "Zone_Gravite_Mur_Ouest";
-        wallZ.isSphere = false;
-        wallZ.position = {-22.5f, 12.0f, 0.0f};
-        wallZ.halfExtents = {3.5f, 10.0f, 18.0f};
-        wallZ.mode = GravityZoneMode::Directional;
-        wallZ.gravity = {-9.81f, 0.0f, 0.0f};
-        wallZ.priority = 10;
-        wallZ.color = {0.65f, 0.28f, 0.96f, 0.18f};
-        map.gravityZones.push_back(std::move(wallZ));
-
         MapGravityZone lowG;
         lowG.name = "Zone_Faible_Gravite";
         lowG.isSphere = true;

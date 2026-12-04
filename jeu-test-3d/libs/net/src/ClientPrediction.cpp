@@ -39,6 +39,7 @@ void ClientPredictor::reset() {
     m_grappleCooldown = 0.0f;
     m_dashCooldown = 0.0f;
     m_glideCooldown = 0.0f;
+    m_gravityShiftCooldown = 0.0f;
     m_speedBoostTimer = 0.0f;
     m_staminaBoostTimer = 0.0f;
     m_overdriveTimer = 0.0f;
@@ -197,8 +198,8 @@ void ClientPredictor::simulateStep(const PlayerInputCmd& cmd, float fixedDt) {
     RigidBody* body = m_world.getBody(m_playerBodyId);
     if (!body) return;
 
-    // Predict gravity shift locally if pressed (V or Right Click)
-    if (m_alive && ((cmd.buttons & BTN_GRAVITY_SHIFT) || (cmd.buttons & BTN_RAYCAST_PUSH))) {
+    // Predict personal gravity shift locally (with dedicated 6s cooldown)
+    if (m_alive && m_gravityShiftCooldown <= 0.0f && ((cmd.buttons & BTN_GRAVITY_SHIFT) || (cmd.buttons & BTN_RAYCAST_PUSH))) {
         const Vec3 up = m_gravityBasis.rotate(Vec3::unitY()).normalized();
         const Vec3 eye = body->position() + up * m_cfg.eyeHeightOffset;
         const Quat lookRot = (m_gravityBasis * Quat::fromAxisAngle(Vec3::unitY(), -cmd.yaw) * Quat::fromAxisAngle(Vec3::unitX(), cmd.pitch)).normalized();
@@ -208,6 +209,7 @@ void ClientPredictor::simulateStep(const PlayerInputCmd& cmd, float fixedDt) {
             m_world.raycast(Ray(eye, dir, 60.0f), hit, LAYER_WORLD, false, m_playerBodyId)) {
             m_stamina = std::max(0.0f, m_stamina - m_cfg.gravityShiftStaminaCost);
             m_timeSinceStaminaUse = 0.0f;
+            m_gravityShiftCooldown = GameSimulation::GRAVITY_SHIFT_COOLDOWN;
             const float mag = m_lowGravity ? 3.5f : 9.81f;
             m_gravity.setPersonalGravity(m_playerBodyId, (-hit.normal.normalized()) * mag, &m_world);
         }
@@ -317,6 +319,7 @@ void ClientPredictor::simulateStep(const PlayerInputCmd& cmd, float fixedDt) {
     }
     m_dashCooldown = std::max(0.0f, m_dashCooldown - fixedDt * ((m_staminaBoostTimer > 0.0f || m_overdriveTimer > 0.0f) ? 2.0f : 1.0f));
     m_glideCooldown = std::max(0.0f, m_glideCooldown - fixedDt * ((m_staminaBoostTimer > 0.0f || m_overdriveTimer > 0.0f) ? 2.0f : 1.0f));
+    m_gravityShiftCooldown = std::max(0.0f, m_gravityShiftCooldown - fixedDt);
 
     if (grappleHeld) {
         if (!m_grappleActive && m_grappleCooldown <= 0.0f) {
@@ -638,6 +641,7 @@ void ClientPredictor::reconcile(const WorldSnapshot& serverSnap, PlayerId localP
     m_grappleAnchor = srv->grappleAnchor;
     m_dashCooldown = srv->dashCooldownRatio * GameSimulation::AIR_DASH_COOLDOWN;
     m_glideCooldown = srv->glideCooldownRatio * GameSimulation::GLIDE_COOLDOWN;
+    m_gravityShiftCooldown = srv->gravityShiftCooldownRatio * GameSimulation::GRAVITY_SHIFT_COOLDOWN;
     m_speedBoostTimer = srv->speedBoostTimer;
     m_staminaBoostTimer = srv->staminaBoostTimer;
     m_overdriveTimer = srv->overdriveTimer;

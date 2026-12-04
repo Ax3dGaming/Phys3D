@@ -83,11 +83,12 @@ cmake --build jeu-test-3d/build -j$(nproc)
 | `Espace` / `Shift` | Sauter (**maintenir `Espace` en l'air = Planeur** pour voler/planer sans dégâts de chute !) / Courir |
 | `Ctrl gauche` | **Air Dash directionnel** : esquive rapide en plein vol ou au sol (`25` stamina, recharge `0,9 s`) |
 | `A` (AZERTY) / `Q` (QWERTY) | **Grappin physique** : maintenir pour se balancer/tracter (`Espace` pour saut-catapulte !) |
-| `1` / `2` / `3` / Molette | Changer d'arme (**Pulse Rifle** 12 balles / **Rocket Launcher** à recul propulsif / **Gravity Gun** cooldown 30 s) |
-| `Clic gauche` | Tirer avec l'arme active (le Gravity Gun inverse la gravité d'un ennemi ou crée un **Puits de Gravité 3s** qui dévie les projectiles !) |
-| `F` / `Clic molette` | **Couteau (Corps à corps)** : coup rapide `55 PV` (**`100 PV` dans le dos !**) + fort recul sur joueurs/objets |
-| `R` | **Recharger** le Pulse Rifle (12 balles, `1,65 s`) ou déclencher **Killstreak Overdrive** *(dès 5 kills d'affilée)* |
-| `Clic droit` / `V` | **Gravity Shift** : marcher sur le mur / plafond visé (25 stamina) |
+| `1` / `2` / `3` / Molette | Changer d'arme (**Pulse Rifle** 25 balles — Headshot = **75 PV** / **Rocket Launcher** cooldown `1,85 s` / **Gravity Gun** cooldown `30 s`) |
+| `Clic gauche` | Tirer avec l'arme active (en mode **Sniper**, le slot `[1]` devient un **Sniper 1-Shot** !) |
+| `Clic droit` | **Viser (ADS)** / **Lunette Sniper (zoom 3.4x)** en mode Sniper |
+| `Clic molette` / `V` | **Gravity Shift** : marcher sur le mur / plafond visé (`25` stamina, cooldown `6 s`, **aucun dégât de chute** lors des changements de gravité !) |
+| `F` | **Couteau (Corps à corps)** : coup rapide `55 PV` (**`100 PV` dans le dos !**) + fort recul sur joueurs/objets |
+| `R` | **Recharger** le Pulse Rifle (`25` balles) / Sniper (`5` balles) ou déclencher **Killstreak Overdrive** *(dès 5 kills d'affilée)* |
 | `C` | **Puits de Gravité (Singularité 3s)** : aspire joueurs/objets et courbe les balles/roquettes adverses |
 | `X` | Réinitialiser sa gravité personnelle |
 | `E` | Explosion physique radiale (fait sauter les bidons rouges & murs destructibles !) |
@@ -101,7 +102,7 @@ cmake --build jeu-test-3d/build -j$(nproc)
 ### Modes de jeu & Nouveautés LAN
 - **Tutoriel Interactif (`tutorial_arena.json`)** : bouton **`TUTORIEL`** directement sur le menu principal avec un parcours d'entraînement dédié et un guide pas-à-pas en 9 étapes validées automatiquement (déplacements, Air Dash, Grappin, Planeur, 3 armes & Rocket Jump, Couteau/bidons, Téléporteurs & Bonus, Gravité 3D, Combat & Killstreaks).
 - **Deathmatch FFA** & **Patate Chaude gravitationnel (Oddball)** : porter l'orbe doré fait gagner des points, alterne entre gravité flottante et ultra-lourde, et désactive les armes (grappin toujours actif).
-- **Mutateurs aléatoires à chaque manche** : *Gravité Lunaire*, *Inversion toutes les 15s*, *Balles Rebondissantes*, *Recul x3 (Rocket Jump!)*, *Grappin Infini*.
+- **Mutateurs aléatoires à chaque manche** : *Gravité Lunaire*, *Inversion toutes les 15s*, ***Sniper 1-Shot (Lunette)*** *(remplace l'arme de base par un fusil sniper instant-kill avec vraie lunette de visée)*, *Recul x3 (Rocket Jump!)*, *Grappin Infini*.
 - **Objets interactifs & Arènes destructibles** : bidons explosifs rouges (réaction en chaîne), sphères d'acier et caisses lourdes (kills par écrasement lors d'inversion de gravité), murs et ponts destructibles synchronisés en réseau.
 - **Drop-in / Drop-out + Bots IA + Ralenti final 3s** : rejoignez ou quittez une partie à tout moment, ajoutez/retirez des bots depuis `Tab`, et profitez d'un ralenti bullet-time (`0.22x`) sur le kill de la victoire !
 

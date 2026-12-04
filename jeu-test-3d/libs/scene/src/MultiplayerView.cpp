@@ -63,6 +63,7 @@ void MultiplayerView::setMap(const MapData& map) {
     m_killfeed.clear();
     m_hitmarkerTimer = 0.0f;
     m_hitmarkerIsKill = false;
+    m_hitmarkerIsHeadshot = false;
     m_camInitialized = false;
     m_wasAlive = true;
 }
@@ -75,8 +76,10 @@ void MultiplayerView::pushEvents(const std::vector<SimEvent>& events, PlayerId l
             m_explosions.push_back({ev.start, ev.radius, 0.35f});
         } else if (ev.type == SimEventType::HitConfirm) {
             if (ev.actorId == localPlayerId) {
-                m_hitmarkerTimer = ev.flag ? 0.32f : 0.18f;
+                const bool isHs = (ev.text == "HS");
+                m_hitmarkerTimer = (ev.flag || isHs) ? 0.36f : 0.18f;
                 m_hitmarkerIsKill = ev.flag;
+                m_hitmarkerIsHeadshot = isHs;
             }
         } else if (ev.type == SimEventType::KillFeed && !ev.text.empty()) {
             m_killfeed.push_back({ev.text, toColor4(ev.color), 6.0f});
@@ -194,7 +197,8 @@ void MultiplayerView::render(
     float alpha,
     PlayerId localPlayerId,
     int width,
-    int height
+    int height,
+    bool suppressCrosshair
 ) {
     renderer.beginFrame(width, height, camera);
     renderer.setWireframe(false);
@@ -354,6 +358,10 @@ void MultiplayerView::render(
                 renderer.drawBox(Transform(gunPos, lookRot), {0.12f, 0.12f, 0.48f}, {0.95f, 0.48f, 0.14f, 1.0f}, false);
             } else if (p.weapon == WeaponType::GravityDisruptor) {
                 renderer.drawBox(Transform(gunPos, lookRot), {0.10f, 0.11f, 0.40f}, {0.72f, 0.30f, 0.98f, 1.0f}, false);
+            } else if (currSnap.activeMutator == RoundMutator::SniperMode) {
+                // Sleek long-barrel Sniper Rifle + top optic scope!
+                renderer.drawBox(Transform(gunPos + fwd * 0.22f, lookRot), {0.06f, 0.08f, 0.68f}, {0.95f, 0.80f, 0.24f, 1.0f}, false);
+                renderer.drawBox(Transform(gunPos + up * 0.13f, lookRot), {0.05f, 0.05f, 0.22f}, {0.14f, 0.18f, 0.24f, 1.0f}, false);
             } else {
                 renderer.drawBox(Transform(gunPos, lookRot), {0.07f, 0.09f, 0.42f}, {0.18f, 0.86f, 0.98f, 1.0f}, false);
             }
@@ -585,8 +593,10 @@ void MultiplayerView::render(
     }
 
     renderer.drawDebugLines(lines, false);
-    const float hmAlpha = clamp(m_hitmarkerTimer / 0.18f, 0.0f, 1.0f);
-    renderer.drawCrosshair(width, height, false, hmAlpha, m_hitmarkerIsKill);
+    if (!suppressCrosshair) {
+        const float hmAlpha = clamp(m_hitmarkerTimer / 0.18f, 0.0f, 1.0f);
+        renderer.drawCrosshair(width, height, false, hmAlpha, m_hitmarkerIsKill || m_hitmarkerIsHeadshot);
+    }
 
     // 6. Local player HUD (PV + Stamina + Damage/Heal Flash)
     if (const PlayerNetState* local = findPlayer(currSnap, localPlayerId)) {

@@ -22,9 +22,10 @@ void InputManager::resetDefaultBindings() noexcept {
     m_bindings[static_cast<std::size_t>(BindAction::AirDash)]          = B::key(SDL_SCANCODE_LCTRL);
     m_bindings[static_cast<std::size_t>(BindAction::Grapple)]          = B::key(SDL_SCANCODE_Q); // A on AZERTY
     m_bindings[static_cast<std::size_t>(BindAction::Shoot)]            = B::mouse(SDL_BUTTON_LEFT);
+    m_bindings[static_cast<std::size_t>(BindAction::Aim)]              = B::mouse(SDL_BUTTON_RIGHT);
     m_bindings[static_cast<std::size_t>(BindAction::Melee)]            = B::key(SDL_SCANCODE_F);
     m_bindings[static_cast<std::size_t>(BindAction::ReloadKillstreak)] = B::key(SDL_SCANCODE_R);
-    m_bindings[static_cast<std::size_t>(BindAction::GravityShift)]     = B::mouse(SDL_BUTTON_RIGHT);
+    m_bindings[static_cast<std::size_t>(BindAction::GravityShift)]     = B::mouse(SDL_BUTTON_MIDDLE);
     m_bindings[static_cast<std::size_t>(BindAction::GravityWell)]      = B::key(SDL_SCANCODE_C);
     m_bindings[static_cast<std::size_t>(BindAction::GravityReset)]     = B::key(SDL_SCANCODE_X);
     m_bindings[static_cast<std::size_t>(BindAction::InvertGlobal)]     = B::key(SDL_SCANCODE_B);
@@ -36,12 +37,14 @@ void InputManager::resetDefaultBindings() noexcept {
 
 void InputManager::applyGamingMousePreset() noexcept {
     resetDefaultBindings();
-    // Side thumb buttons (X1/X2) & middle click for fast arena abilities!
-    m_bindings[static_cast<std::size_t>(BindAction::AirDash)]     = InputBinding::mouse(SDL_BUTTON_X1);
-    m_bindings[static_cast<std::size_t>(BindAction::Grapple)]     = InputBinding::mouse(SDL_BUTTON_X2);
-    m_bindings[static_cast<std::size_t>(BindAction::Melee)]       = InputBinding::mouse(SDL_BUTTON_MIDDLE);
-    m_bindings[static_cast<std::size_t>(BindAction::GravityWell)] = InputBinding::key(SDL_SCANCODE_E);
-    m_bindings[static_cast<std::size_t>(BindAction::Explode)]     = InputBinding::key(SDL_SCANCODE_C);
+    // Side thumb buttons (X1/X2) for Dash/Grapple, Middle Click for Gravity Shift, Right Click for Aim/Scope!
+    m_bindings[static_cast<std::size_t>(BindAction::AirDash)]      = InputBinding::mouse(SDL_BUTTON_X1);
+    m_bindings[static_cast<std::size_t>(BindAction::Grapple)]      = InputBinding::mouse(SDL_BUTTON_X2);
+    m_bindings[static_cast<std::size_t>(BindAction::GravityShift)] = InputBinding::mouse(SDL_BUTTON_MIDDLE);
+    m_bindings[static_cast<std::size_t>(BindAction::Aim)]          = InputBinding::mouse(SDL_BUTTON_RIGHT);
+    m_bindings[static_cast<std::size_t>(BindAction::Melee)]        = InputBinding::key(SDL_SCANCODE_F);
+    m_bindings[static_cast<std::size_t>(BindAction::GravityWell)]  = InputBinding::key(SDL_SCANCODE_E);
+    m_bindings[static_cast<std::size_t>(BindAction::Explode)]      = InputBinding::key(SDL_SCANCODE_C);
     m_bindingsDirty = true;
 }
 
@@ -121,6 +124,7 @@ const char* InputManager::actionLabel(BindAction action) noexcept {
         case BindAction::AirDash:          return "Air Dash";
         case BindAction::Grapple:          return "Grappin Physique";
         case BindAction::Shoot:            return "Tirer";
+        case BindAction::Aim:              return "Viser / Lunette (ADS)";
         case BindAction::Melee:            return "Couteau (Corps a corps)";
         case BindAction::ReloadKillstreak: return "Recharger / Overdrive";
         case BindAction::GravityShift:     return "Gravity Shift (Murs)";
@@ -146,6 +150,7 @@ const char* InputManager::actionConfigKey(BindAction action) noexcept {
         case BindAction::AirDash:          return "air_dash";
         case BindAction::Grapple:          return "grapple";
         case BindAction::Shoot:            return "shoot";
+        case BindAction::Aim:              return "aim";
         case BindAction::Melee:            return "melee";
         case BindAction::ReloadKillstreak: return "reload_killstreak";
         case BindAction::GravityShift:     return "gravity_shift";
@@ -313,7 +318,7 @@ FrameInput InputManager::poll(bool ignoreGameplayMouse, bool ignoreGameplayKeybo
                 const std::uint8_t btn = ev.button.button;
                 if (matchesMouseDown(BindAction::Shoot, btn))            out.shootPressed = true;
                 if (matchesMouseDown(BindAction::GravityShift, btn))     out.gravityShiftPressed = true;
-                if (matchesMouseDown(BindAction::Melee, btn) || btn == SDL_BUTTON_MIDDLE) out.meleePressed = true;
+                if (matchesMouseDown(BindAction::Melee, btn))            out.meleePressed = true;
                 if (matchesMouseDown(BindAction::AirDash, btn))          out.dashPressed = true;
                 if (matchesMouseDown(BindAction::JumpGlide, btn))        out.jumpPressed = true;
                 if (matchesMouseDown(BindAction::ReloadKillstreak, btn)) out.killstreakPressed = true;
@@ -366,7 +371,7 @@ FrameInput InputManager::poll(bool ignoreGameplayMouse, bool ignoreGameplayKeybo
             if (matchesKeyDown(BindAction::Shoot, sc))            out.shootPressed = true;
             if (matchesKeyDown(BindAction::Melee, sc))            out.meleePressed = true;
             if (matchesKeyDown(BindAction::ReloadKillstreak, sc)) { out.killstreakPressed = true; out.resetPressed = true; }
-            if (matchesKeyDown(BindAction::GravityShift, sc) || sc == SDL_SCANCODE_V) out.gravityShiftPressed = true;
+            if (matchesKeyDown(BindAction::GravityShift, sc) || (sc == SDL_SCANCODE_V && binding(BindAction::GravityShift).isMouse)) out.gravityShiftPressed = true;
             if (matchesKeyDown(BindAction::GravityWell, sc))      out.gravityVortexPressed = true;
             if (matchesKeyDown(BindAction::GravityReset, sc))     out.gravityResetPressed = true;
             if (matchesKeyDown(BindAction::InvertGlobal, sc))     out.invertGlobalGravityPressed = true;
@@ -380,6 +385,7 @@ FrameInput InputManager::poll(bool ignoreGameplayMouse, bool ignoreGameplayKeybo
 
     if (!ignoreGameplayMouse && m_mouseCaptured) {
         out.shootHeld = isBindingHeld(BindAction::Shoot, keys, mouseMask);
+        out.aimHeld   = isBindingHeld(BindAction::Aim, keys, mouseMask);
     }
 
     if (!ignoreGameplayKeyboard) {

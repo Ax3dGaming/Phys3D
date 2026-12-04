@@ -26,8 +26,8 @@ struct PlayerConfig {
     float jumpSpeed{7.8f};
     float lowGravityJumpSpeed{5.8f};
     float gravityShiftStaminaCost{25.0f};
-    float fallDamageThreshold{12.5f};
-    float fallDamageScale{6.0f};
+    float fallDamageThreshold{19.5f};
+    float fallDamageScale{2.2f};
 };
 
 class PlayerController {
