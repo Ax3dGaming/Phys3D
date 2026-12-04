@@ -347,13 +347,14 @@ inline void drawWeaponSlotCard(
     dl->AddText(ImVec2(kp.x + 29.0f, p.y + 11.0f), toU32(active ? Palette::TextPrimary : Palette::TextMuted), name);
     ImGui::PopFont();
 
-    // Cooldown bar integrated at bottom of active weapon card
-    if (active) {
+    // Cooldown bar integrated at bottom of active weapon card (or any card currently on long cooldown)
+    if (active || cdRatio > 0.01f) {
         const float fill = std::clamp(1.0f - cdRatio, 0.0f, 1.0f);
         const float barY = p.y + h - 7.0f;
         dl->AddRectFilled(ImVec2(p.x + 8.0f, barY), ImVec2(p.x + width - 8.0f, barY + 3.5f), toU32(ImVec4(0.15f, 0.20f, 0.30f, 0.8f)), 2.0f);
         if (fill > 0.01f) {
-            dl->AddRectFilled(ImVec2(p.x + 8.0f, barY), ImVec2(p.x + 8.0f + (width - 16.0f) * fill, barY + 3.5f), toU32(effAccent), 2.0f);
+            const ImVec4 barCol = (cdRatio > 0.01f && !active) ? Palette::Amber : effAccent;
+            dl->AddRectFilled(ImVec2(p.x + 8.0f, barY), ImVec2(p.x + 8.0f + (width - 16.0f) * fill, barY + 3.5f), toU32(barCol), 2.0f);
         }
     }
 

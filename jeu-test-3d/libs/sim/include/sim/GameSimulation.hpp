@@ -107,6 +107,9 @@ struct PlayerNetState {
     float dashCooldownRatio{0.0f};
     float meleeCooldownRatio{0.0f};
     float glideCooldownRatio{0.0f};
+    float gravityGunCooldownRatio{0.0f};
+    std::uint8_t pulseAmmo{12};
+    float pulseReloadRatio{0.0f};
     float speedBoostTimer{0.0f};
     float staminaBoostTimer{0.0f};
     float overdriveTimer{0.0f};
@@ -207,6 +210,9 @@ public:
     static constexpr float AIR_DASH_STAMINA_COST = 25.0f;
     static constexpr float MELEE_COOLDOWN = 0.45f;
     static constexpr float GLIDE_COOLDOWN = 4.0f;
+    static constexpr float GRAVITY_GUN_COOLDOWN = 30.0f;
+    static constexpr int PULSE_MAG_SIZE = 12;
+    static constexpr float PULSE_RELOAD_TIME = 1.65f;
 
     void setMatchSettings(const MatchSettings& settings);
     [[nodiscard]] const MatchSettings& matchSettings() const noexcept { return m_settings; }
@@ -268,6 +274,9 @@ private:
         float dashCooldown{0.0f};
         float meleeCooldown{0.0f};
         float glideCooldown{0.0f};
+        float gravityGunCooldown{0.0f};
+        int pulseAmmo{PULSE_MAG_SIZE};
+        float pulseReloadTimer{0.0f};
         float speedBoostTimer{0.0f};
         float staminaBoostTimer{0.0f};
 
@@ -282,6 +291,10 @@ private:
         // Bot AI state
         float botDecisionTimer{0.0f};
         float botStrafeDir{1.0f};
+        float botReactionTimer{0.75f};
+        float botFireDelay{0.5f};
+        float botAimOffsetYaw{0.0f};
+        float botAimOffsetPitch{0.0f};
 
         std::uint32_t lastProcessedInputTick{0};
         PlayerInputCmd latestInput{};

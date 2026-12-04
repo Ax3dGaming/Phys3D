@@ -12,8 +12,9 @@ cmake-build-*/
 *.dll
 *.exe
 
-# Fichiers temporaires Dear ImGui / éditeurs / OS
+# Fichiers temporaires Dear ImGui / config perso / éditeurs / OS
 imgui.ini
+keybinds.cfg
 .vscode/
 .idea/
 .DS_Store

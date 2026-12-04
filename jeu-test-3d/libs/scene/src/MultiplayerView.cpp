@@ -291,21 +291,76 @@ void MultiplayerView::render(
             continue;
         }
 
-        Color4 bodyCol = toColor4(p.color);
+        Color4 primaryCol = toColor4(p.color);
+        Color4 armorDark  {0.11f, 0.14f, 0.20f, 1.0f};
+        Color4 armorLight {primaryCol.r * 0.65f + 0.30f, primaryCol.g * 0.65f + 0.30f, primaryCol.b * 0.65f + 0.30f, 1.0f};
+        Color4 visorCol   = p.isBot ? Color4{1.00f, 0.24f, 0.18f, 1.0f} : Color4{0.22f, 0.96f, 1.00f, 1.0f};
         if (!p.alive) {
-            bodyCol = {0.35f, 0.35f, 0.38f, 1.0f};
+            primaryCol = {0.32f, 0.34f, 0.38f, 1.0f};
+            armorLight = {0.40f, 0.42f, 0.46f, 1.0f};
+            visorCol   = {0.15f, 0.16f, 0.18f, 1.0f};
         }
 
-        // Capsule body
-        renderer.drawCapsule(Transform(pos, gBasis), 0.42f, 0.65f, bodyCol, false);
+        // Stylized Sci-Fi Humanoid Soldier Model (distinct silhouette: helmet + visor + shoulders + torso + animated legs + 3D weapon!)
+        const Quat bodyYawRot = (gBasis * Quat::fromAxisAngle(Vec3::unitY(), -yaw)).normalized();
+        const Quat rootRot = p.alive ? bodyYawRot : (bodyYawRot * Quat::fromAxisAngle(Vec3::unitX(), -HALF_PI)).normalized();
+        const Vec3 rootPos = p.alive ? pos : (pos - up * 0.65f);
 
-        // Visor / weapon indicator pointing where this remote player is aiming
-        const Vec3 eyePos = pos + up * 0.68f;
-        const Vec3 visorPos = eyePos + fwd * 0.34f;
-        renderer.drawBox(Transform(visorPos, lookRot), {0.22f, 0.11f, 0.16f}, {0.10f, 0.14f, 0.20f, 1.0f}, false);
+        auto drawPart = [&](const Vec3& localPos, const Vec3& halfExt, const Color4& col, const Quat& extraRot = Quat::identity()) {
+            const Vec3 worldP = rootPos + rootRot.rotate(localPos);
+            const Quat worldQ = (rootRot * extraRot).normalized();
+            renderer.drawBox(Transform(worldP, worldQ), halfExt, col, false);
+        };
+
+        // Procedural leg stride animation based on horizontal speed
+        const Vec3 horizVel = p.velocity - up * dot(p.velocity, up);
+        const float strideAmp = p.alive ? clamp(horizVel.length() / 7.5f, 0.0f, 1.0f) * 0.55f : 0.0f;
+        const float stride = std::sin(m_time * 11.0f + static_cast<float>(p.id) * 1.9f) * strideAmp;
+        const Quat legRotL = Quat::fromAxisAngle(Vec3::unitX(),  stride);
+        const Quat legRotR = Quat::fromAxisAngle(Vec3::unitX(), -stride);
+
+        // 1. Two distinct legs + dark armored boots
+        drawPart({-0.17f, -0.56f, 0.0f}, {0.11f, 0.34f, 0.12f}, armorDark, legRotL);
+        drawPart({ 0.17f, -0.56f, 0.0f}, {0.11f, 0.34f, 0.12f}, armorDark, legRotR);
+        drawPart({-0.17f, -0.92f, -0.04f}, {0.12f, 0.10f, 0.18f}, primaryCol, legRotL);
+        drawPart({ 0.17f, -0.92f, -0.04f}, {0.12f, 0.10f, 0.18f}, primaryCol, legRotR);
+
+        // 2. Pelvis / Belt + Armored Chest Torso + Chest Plate + Back Jetpack
+        drawPart({0.0f, -0.18f,  0.0f},  {0.26f, 0.12f, 0.18f}, armorDark);
+        drawPart({0.0f,  0.18f,  0.0f},  {0.31f, 0.28f, 0.20f}, primaryCol);
+        drawPart({0.0f,  0.22f, -0.17f}, {0.22f, 0.16f, 0.06f}, armorLight); // Chest core plate
+        drawPart({0.0f,  0.20f,  0.22f}, {0.21f, 0.22f, 0.11f}, armorDark);  // Back jetpack
+        drawPart({-0.10f, 0.06f, 0.30f}, {0.05f, 0.07f, 0.04f}, visorCol);   // Left thruster glow
+        drawPart({ 0.10f, 0.06f, 0.30f}, {0.05f, 0.07f, 0.04f}, visorCol);   // Right thruster glow
+
+        // 3. Broad Shoulder Pauldrons + Left & Right Arms (unmistakable player silhouette!)
+        drawPart({-0.42f, 0.36f, 0.0f},  {0.14f, 0.13f, 0.15f}, armorLight);
+        drawPart({ 0.42f, 0.36f, 0.0f},  {0.14f, 0.13f, 0.15f}, armorLight);
+        drawPart({-0.44f, 0.08f, -0.08f}, {0.09f, 0.24f, 0.10f}, armorDark, Quat::fromAxisAngle(Vec3::unitX(), 0.35f));
+        drawPart({ 0.44f, 0.14f, -0.22f}, {0.09f, 0.10f, 0.24f}, armorDark);
+
+        // 4. Helmet Sphere + Glowing Visor + Crest (rotates with pitch & yaw!)
+        const Vec3 headPos = rootPos + rootRot.rotate({0.0f, 0.72f, 0.0f});
+        const Quat headRot = p.alive ? lookRot : rootRot;
+        renderer.drawSphere(Transform(headPos, headRot), 0.25f, primaryCol, false);
+        const Vec3 visorPos = headPos + headRot.rotate({0.0f, 0.02f, -0.20f});
+        renderer.drawBox(Transform(visorPos, headRot), {0.19f, 0.08f, 0.09f}, visorCol, false);
+        renderer.drawBox(Transform(headPos + headRot.rotate({0.0f, 0.24f, 0.02f}), headRot), {0.05f, 0.08f, 0.18f}, armorLight, false);
+
+        // 5. Held 3D Weapon pointing along aim direction!
+        if (p.alive) {
+            const Vec3 gunPos = rootPos + rootRot.rotate({0.42f, 0.20f, -0.52f});
+            if (p.weapon == WeaponType::RocketLauncher) {
+                renderer.drawBox(Transform(gunPos, lookRot), {0.12f, 0.12f, 0.48f}, {0.95f, 0.48f, 0.14f, 1.0f}, false);
+            } else if (p.weapon == WeaponType::GravityDisruptor) {
+                renderer.drawBox(Transform(gunPos, lookRot), {0.10f, 0.11f, 0.40f}, {0.72f, 0.30f, 0.98f, 1.0f}, false);
+            } else {
+                renderer.drawBox(Transform(gunPos, lookRot), {0.07f, 0.09f, 0.42f}, {0.18f, 0.86f, 0.98f, 1.0f}, false);
+            }
+        }
 
         if (p.alive) {
-            lines.push_back({visorPos, visorPos + fwd * 1.4f, {bodyCol.r, bodyCol.g, bodyCol.b, 0.9f}});
+            lines.push_back({visorPos, visorPos + fwd * 1.4f, {visorCol.r, visorCol.g, visorCol.b, 0.85f}});
 
             // Deployed 3D Energy Glider (Planeur) delta wings above gliding remote players!
             if (p.gliding) {

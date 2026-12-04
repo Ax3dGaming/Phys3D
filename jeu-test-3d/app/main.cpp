@@ -327,8 +327,8 @@ int runHeadlessSmokeTest(const std::string& mapsDir) {
                 if (ts && ts->alive) break;
                 ksSim.stepTick(game::GameSimulation::FIXED_DT);
             }
-            // Aim PulseRifle directly at target and fire until killed (verifies 5-kill streak + upgraded Pulse+!)
-            for (int s = 0; s < 90; ++s) {
+            // Aim PulseRifle directly at target and fire until killed (includes auto-reload between kills!)
+            for (int s = 0; s < 220; ++s) {
                 const auto* ksPtr = ksSim.findPlayerState(pK);
                 if (!ksPtr) break;
                 const game::PlayerNetState ks = *ksPtr;
@@ -424,6 +424,87 @@ int runHeadlessSmokeTest(const std::string& mapsDir) {
                       << " minVy=" << minVertVel << " hp=" << (finalG ? finalG->health : 0.0f)
                       << " z=" << (finalG ? finalG->position.z : 999.0f)
                       << " cd=" << (finalG ? finalG->glideCooldownRatio : 0.0f) << "\n";
+            return 1;
+        }
+    }
+
+    // 2g. Verify 30s Gravity Gun cooldown, Pulse Rifle 12-round mag/reload & Inverted-Gravity Ceiling Spawn!
+    {
+        game::MapData invMap = game::MapSerializer::createEmptyArena("InvSpawnTest");
+        game::GameSimulation invSim;
+        invSim.setMatchSettings({});
+        invSim.loadMap(invMap);
+        const game::PlayerId p1 = invSim.addPlayer("GravTester");
+
+        // Fire Gravity Gun -> triggers 30s cooldown & flip global gravity
+        game::PlayerInputCmd cmd{};
+        cmd.tick = 1;
+        cmd.weapon = game::WeaponType::GravityDisruptor;
+        cmd.buttons = game::BTN_SHOOT | game::BTN_INVERT_GLOBAL;
+        invSim.submitInput(p1, cmd);
+        invSim.stepTick(game::GameSimulation::FIXED_DT);
+
+        const auto* st1 = invSim.findPlayerState(p1);
+        if (!st1 || st1->gravityGunCooldownRatio < 0.95f) {
+            std::cerr << "[SmokeTest] Gravity Gun 30s cooldown failed! ratio="
+                      << (st1 ? st1->gravityGunCooldownRatio : 0.0f) << "\n";
+            return 1;
+        }
+
+        // Empty 12-round Pulse Rifle magazine -> must auto-reload and refill back to 12!
+        std::uint32_t tk = 2;
+        bool sawReload = false;
+        for (int s = 0; s < 330; ++s) {
+            game::PlayerInputCmd pCmd{};
+            pCmd.tick = tk++;
+            pCmd.weapon = game::WeaponType::PulseRifle;
+            pCmd.buttons = sawReload ? 0 : game::BTN_SHOOT;
+            invSim.submitInput(p1, pCmd);
+            invSim.stepTick(game::GameSimulation::FIXED_DT);
+            if (const auto* pst = invSim.findPlayerState(p1)) {
+                if (pst->pulseReloadRatio > 0.1f && pst->pulseAmmo == 0) sawReload = true;
+            }
+        }
+        const auto* stReloaded = invSim.findPlayerState(p1);
+        if (!sawReload || !stReloaded || stReloaded->pulseAmmo != game::GameSimulation::PULSE_MAG_SIZE) {
+            std::cerr << "[SmokeTest] Pulse Rifle reload failed! sawReload=" << sawReload
+                      << " ammo=" << (stReloaded ? static_cast<int>(stReloaded->pulseAmmo) : -1) << "\n";
+            return 1;
+        }
+
+        // Add a second player while global gravity is inverted -> must spawn on ceiling (~y=14.8m, up=-Y)!
+        const game::PlayerId p2 = invSim.addPlayer("CeilingSpawn");
+        const auto* st2 = invSim.findPlayerState(p2);
+        const float upY = st2 ? st2->gravityBasis.rotate(phys3d::Vec3::unitY()).y : 1.0f;
+        if (!st2 || st2->position.y < 13.5f || upY > -0.9f) {
+            std::cerr << "[SmokeTest] Inverted ceiling spawn failed! y="
+                      << (st2 ? st2->position.y : 0.0f) << " upY=" << upY << "\n";
+            return 1;
+        }
+    }
+
+    // 2h) Keybindings save/load roundtrip & gaming mouse preset verification
+    {
+        game::InputManager imSave;
+        imSave.applyGamingMousePreset();
+        imSave.setBinding(game::BindAction::JumpGlide, game::InputBinding::key(SDL_SCANCODE_V));
+        const std::string tmpCfg = "/tmp/phys3d_keybinds_test.cfg";
+        if (!imSave.saveBindingsToFile(tmpCfg)) {
+            std::cerr << "[SmokeTest] Keybinds save failed.\n";
+            return 1;
+        }
+        game::InputManager imLoad;
+        if (!imLoad.loadBindingsFromFile(tmpCfg)) {
+            std::cerr << "[SmokeTest] Keybinds load failed.\n";
+            return 1;
+        }
+        std::error_code ec;
+        std::filesystem::remove(tmpCfg, ec);
+        if (!imLoad.binding(game::BindAction::AirDash).isMouse ||
+            imLoad.binding(game::BindAction::AirDash).mouseButton != SDL_BUTTON_X1 ||
+            imLoad.binding(game::BindAction::JumpGlide).isMouse ||
+            imLoad.binding(game::BindAction::JumpGlide).scancode != SDL_SCANCODE_V) {
+            std::cerr << "[SmokeTest] Keybinds roundtrip mismatch.\n";
             return 1;
         }
     }
@@ -767,13 +848,145 @@ void drawTutorialOverlay(const game::ui::UiFonts& fonts, const TutorialState& tu
     ImGui::End();
 }
 
+void drawKeybindsModal(
+    const game::ui::UiFonts& fonts,
+    game::InputManager& inputMgr,
+    bool& openFlag,
+    int width,
+    int height
+) {
+    if (!openFlag) return;
+    using namespace game::ui;
+
+    drawBackdropVignette(width, height, 0.58f, 0.84f);
+
+    const float winW = std::min(880.0f, static_cast<float>(width) - 48.0f);
+    const float winH = std::min(600.0f, static_cast<float>(height) - 44.0f);
+    ImGui::SetNextWindowPos(ImVec2(static_cast<float>(width) * 0.5f, static_cast<float>(height) * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(winW, winH), ImGuiCond_Always);
+    ImGui::SetNextWindowBgAlpha(0.95f);
+
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+                                   ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse;
+    if (ImGui::Begin("##KeybindsModal", nullptr, flags)) {
+        if (!inputMgr.isRebinding() && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+            openFlag = false;
+        }
+        drawCardTopAccent(Palette::Cyan, 3.0f);
+
+        ImGui::PushFont(fonts.heading);
+        ImGui::TextColored(Palette::TextPrimary, "CONFIGURATION DES TOUCHES");
+        ImGui::PopFont();
+        ImGui::SameLine();
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 2.0f);
+        drawPillBadge(fonts, "CLAVIER & BOUTONS SOURIS", Palette::Cyan);
+
+        ImGui::PushFont(fonts.small);
+        if (inputMgr.isRebinding()) {
+            ImGui::TextColored(Palette::Gold, ">>> Appuyez sur une touche clavier ou un bouton souris pour : %s  (Echap = annuler) <<<",
+                               game::InputManager::actionLabel(inputMgr.rebindingAction()));
+        } else {
+            ImGui::TextColored(Palette::TextMuted, "Cliquez sur une touche pour la modifier (boutons lateraux Souris 4/5 & Clic Molette supportes). Sauvegarde auto.");
+        }
+        ImGui::PopFont();
+        ImGui::Dummy(ImVec2(0.0f, 4.0f));
+
+        const float listH = ImGui::GetContentRegionAvail().y - 54.0f;
+        const float colW = (ImGui::GetContentRegionAvail().x - 16.0f) * 0.5f;
+
+        auto drawBindRow = [&](game::BindAction act) {
+            const bool waiting = inputMgr.isRebinding() && inputMgr.rebindingAction() == act;
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(waiting ? Palette::Gold : Palette::TextPrimary, "%s", game::InputManager::actionLabel(act));
+
+            const float btnW = 148.0f;
+            ImGui::SameLine(ImGui::GetContentRegionAvail().x - btnW + ImGui::GetCursorPosX());
+            std::string btnLabel = waiting ? "> Appuyez... <" : inputMgr.bindingLabel(act);
+            btnLabel += "##Bind_" + std::to_string(static_cast<int>(act));
+
+            if (waiting) {
+                if (accentButton(fonts, btnLabel.c_str(), ImVec2(btnW, 30.0f), Palette::Gold, true)) {
+                    inputMgr.cancelRebind();
+                }
+            } else {
+                const bool isMouse = inputMgr.binding(act).isMouse;
+                if (accentButton(fonts, btnLabel.c_str(), ImVec2(btnW, 30.0f), isMouse ? Palette::Violet : Palette::Cyan, false)) {
+                    inputMgr.beginRebind(act);
+                }
+            }
+        };
+
+        // Left column: Movement & Combat
+        if (ImGui::BeginChild("##KeyColLeft", ImVec2(colW, listH), true)) {
+            drawSectionHeader(fonts, "DEPLACEMENTS & COMBAT", Palette::Cyan);
+            drawBindRow(game::BindAction::MoveForward);
+            drawBindRow(game::BindAction::MoveBackward);
+            drawBindRow(game::BindAction::MoveLeft);
+            drawBindRow(game::BindAction::MoveRight);
+            drawBindRow(game::BindAction::JumpGlide);
+            drawBindRow(game::BindAction::Sprint);
+            drawBindRow(game::BindAction::AirDash);
+            drawBindRow(game::BindAction::Grapple);
+            drawBindRow(game::BindAction::Shoot);
+            drawBindRow(game::BindAction::Melee);
+            drawBindRow(game::BindAction::ReloadKillstreak);
+        }
+        ImGui::EndChild();
+
+        ImGui::SameLine(0.0f, 16.0f);
+
+        // Right column: Gravity & Interface
+        if (ImGui::BeginChild("##KeyColRight", ImVec2(colW, listH), true)) {
+            drawSectionHeader(fonts, "GRAVITE & INTERFACE", Palette::Violet);
+            drawBindRow(game::BindAction::GravityShift);
+            drawBindRow(game::BindAction::GravityWell);
+            drawBindRow(game::BindAction::GravityReset);
+            drawBindRow(game::BindAction::InvertGlobal);
+            drawBindRow(game::BindAction::ToggleMoon);
+            drawBindRow(game::BindAction::Explode);
+            drawBindRow(game::BindAction::Scoreboard);
+
+            ImGui::Dummy(ImVec2(0.0f, 10.0f));
+            drawSectionHeader(fonts, "TOUCHES FIXES", Palette::TextMuted);
+            ImGui::PushFont(fonts.small);
+            ImGui::TextColored(Palette::TextMuted, "1 / 2 / 3 / Molette  : Changer d'arme");
+            ImGui::TextColored(Palette::TextMuted, "4 / 5 / 6            : Spawn Props (Solo)");
+            ImGui::TextColored(Palette::TextMuted, "F2 / F3 / Echap      : Editeur / Reseau / Pause");
+            ImGui::PopFont();
+        }
+        ImGui::EndChild();
+
+        ImGui::Dummy(ImVec2(0.0f, 6.0f));
+        const float footW = (ImGui::GetContentRegionAvail().x - 20.0f) / 3.0f;
+        if (accentButton(fonts, "PAR DEFAUT", ImVec2(footW, 38.0f), Palette::Amber, false)) {
+            inputMgr.cancelRebind();
+            inputMgr.resetDefaultBindings();
+        }
+        ImGui::SameLine(0.0f, 10.0f);
+        if (accentButton(fonts, "PRESET SOURIS (POUCE)", ImVec2(footW, 38.0f), Palette::Violet, false)) {
+            inputMgr.cancelRebind();
+            inputMgr.applyGamingMousePreset();
+        }
+        ImGui::SameLine(0.0f, 10.0f);
+        if (accentButton(fonts, "FERMER", ImVec2(footW, 38.0f), Palette::Emerald, true)) {
+            inputMgr.cancelRebind();
+            openFlag = false;
+        }
+    }
+    ImGui::End();
+}
+
 void drawWeaponBarHud(
     const game::ui::UiFonts& fonts,
+    const game::InputManager& inputMgr,
     game::WeaponType activeWeapon,
     float cdRatio,
     float dashCdRatio,
     float meleeCdRatio,
     float glideCdRatio,
+    float gravGunCdRatio,
+    std::uint8_t pulseAmmo,
+    float pulseReloadRatio,
     bool carryingOddball,
     bool weaponUpgraded,
     bool grappleActive,
@@ -787,20 +1000,25 @@ void drawWeaponBarHud(
                                       ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoInputs |
                                       ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground;
 
-    const float totalW = 540.0f;
+    const float totalW = 580.0f;
     ImGui::SetNextWindowPos(ImVec2(static_cast<float>(width) * 0.5f, static_cast<float>(height) - 12.0f), ImGuiCond_Always, ImVec2(0.5f, 1.0f));
     ImGui::SetNextWindowSize(ImVec2(totalW, 0.0f), ImGuiCond_Always);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(4.0f, 4.0f));
     if (ImGui::Begin("##WeaponBarHUD", nullptr, hudFlags)) {
-        // Top row: 4 compact ability chips (Air Dash, Knife, Glider, Grapple)
+        // Top row: 4 dynamic ability chips showing the player's actual custom keybinds!
         const float chipW = (totalW - 38.0f) * 0.25f;
-        drawAbilityChip(fonts, "[Ctrl]", "Dash", false, dashCdRatio, dashCdRatio * game::GameSimulation::AIR_DASH_COOLDOWN, Palette::Cyan, chipW);
+        const std::string kDash    = "[" + inputMgr.bindingLabel(game::BindAction::AirDash) + "]";
+        const std::string kMelee   = "[" + inputMgr.bindingLabel(game::BindAction::Melee) + "]";
+        const std::string kGlide   = "[" + inputMgr.bindingLabel(game::BindAction::JumpGlide) + "]";
+        const std::string kGrapple = "[" + inputMgr.bindingLabel(game::BindAction::Grapple) + "]";
+
+        drawAbilityChip(fonts, kDash.c_str(), "Dash", false, dashCdRatio, dashCdRatio * game::GameSimulation::AIR_DASH_COOLDOWN, Palette::Cyan, chipW);
         ImGui::SameLine(0.0f, 8.0f);
-        drawAbilityChip(fonts, "[F]", "Lame", false, meleeCdRatio, meleeCdRatio * game::GameSimulation::MELEE_COOLDOWN, Palette::TextPrimary, chipW);
+        drawAbilityChip(fonts, kMelee.c_str(), "Lame", false, meleeCdRatio, meleeCdRatio * game::GameSimulation::MELEE_COOLDOWN, Palette::TextPrimary, chipW);
         ImGui::SameLine(0.0f, 8.0f);
-        drawAbilityChip(fonts, "[Esp]", "Planeur", gliding, glideCdRatio, glideCdRatio * game::GameSimulation::GLIDE_COOLDOWN, Palette::Cyan, chipW);
+        drawAbilityChip(fonts, kGlide.c_str(), "Planeur", gliding, glideCdRatio, glideCdRatio * game::GameSimulation::GLIDE_COOLDOWN, Palette::Cyan, chipW);
         ImGui::SameLine(0.0f, 8.0f);
-        drawAbilityChip(fonts, "[A]", "Grappin", grappleActive, 0.0f, 0.0f, Palette::Emerald, chipW);
+        drawAbilityChip(fonts, kGrapple.c_str(), "Grappin", grappleActive, 0.0f, 0.0f, Palette::Emerald, chipW);
 
         ImGui::Dummy(ImVec2(0.0f, 2.0f));
 
@@ -820,30 +1038,210 @@ void drawWeaponBarHud(
             ImGui::Dummy(ImVec2(w, h));
         } else {
             const float cardW = (totalW - 30.0f) / 3.0f;
-            drawWeaponSlotCard(fonts, "1", weaponUpgraded ? "PULSE+" : "PULSE", activeWeapon == game::WeaponType::PulseRifle, weaponUpgraded, Palette::Cyan, cdRatio, cardW);
+            char pulseLabel[32]{};
+            if (pulseReloadRatio > 0.01f) {
+                std::snprintf(pulseLabel, sizeof(pulseLabel), "RECH. %.1fs", pulseReloadRatio * game::GameSimulation::PULSE_RELOAD_TIME);
+            } else {
+                std::snprintf(pulseLabel, sizeof(pulseLabel), "%s %u/%d", weaponUpgraded ? "PULSE+" : "PULSE",
+                              static_cast<unsigned>(pulseAmmo), game::GameSimulation::PULSE_MAG_SIZE);
+            }
+            const float pulseBarCd = (pulseReloadRatio > 0.01f) ? pulseReloadRatio : (activeWeapon == game::WeaponType::PulseRifle ? cdRatio : 0.0f);
+            const ImVec4 pulseCol = (pulseReloadRatio > 0.01f || pulseAmmo <= 3) ? Palette::Amber : Palette::Cyan;
+            drawWeaponSlotCard(fonts, "1", pulseLabel, activeWeapon == game::WeaponType::PulseRifle, weaponUpgraded && pulseReloadRatio <= 0.01f, pulseCol, pulseBarCd, cardW);
             ImGui::SameLine(0.0f, 8.0f);
-            drawWeaponSlotCard(fonts, "2", weaponUpgraded ? "ROCKET+" : "ROCKET", activeWeapon == game::WeaponType::RocketLauncher, weaponUpgraded, Palette::Amber, cdRatio, cardW);
+            drawWeaponSlotCard(fonts, "2", weaponUpgraded ? "ROCKET+" : "ROCKET", activeWeapon == game::WeaponType::RocketLauncher, weaponUpgraded, Palette::Amber, activeWeapon == game::WeaponType::RocketLauncher ? cdRatio : 0.0f, cardW);
             ImGui::SameLine(0.0f, 8.0f);
-            drawWeaponSlotCard(fonts, "3", weaponUpgraded ? "GRAV+" : "GRAVITY", activeWeapon == game::WeaponType::GravityDisruptor, weaponUpgraded, Palette::Violet, cdRatio, cardW);
+            char gravLabel[32]{};
+            if (gravGunCdRatio > 0.01f) {
+                std::snprintf(gravLabel, sizeof(gravLabel), "GRAV %.1fs", gravGunCdRatio * game::GameSimulation::GRAVITY_GUN_COOLDOWN);
+            } else {
+                std::snprintf(gravLabel, sizeof(gravLabel), "%s", weaponUpgraded ? "GRAV+" : "GRAVITY");
+            }
+            const float gravBarCd = std::max(gravGunCdRatio, activeWeapon == game::WeaponType::GravityDisruptor ? cdRatio : 0.0f);
+            drawWeaponSlotCard(fonts, "3", gravLabel, activeWeapon == game::WeaponType::GravityDisruptor, weaponUpgraded && gravGunCdRatio <= 0.01f, Palette::Violet, gravBarCd, cardW);
         }
 
         ImGui::PushFont(fonts.small);
-        const char* hint = soloHint
-            ? "Clic D: GravShift  |  C: Puits 3s  |  4-6: Props  |  Tab: Scores  |  Esc: Pause  |  F2: Editeur"
-            : "Clic D: GravShift  |  C: Puits 3s  |  B/G: Gravite  |  Tab: Scores  |  Esc: Pause";
-        const ImVec2 hs = ImGui::CalcTextSize(hint);
-        ImGui::SetCursorPosX((totalW - hs.x) * 0.5f);
-        ImGui::TextColored(ImVec4(0.75f, 0.82f, 0.92f, 0.85f), "%s", hint);
+        const std::string hintStr =
+            inputMgr.bindingLabel(game::BindAction::ReloadKillstreak) + ": Recharger  |  " +
+            inputMgr.bindingLabel(game::BindAction::GravityShift) + ": GravShift  |  " +
+            inputMgr.bindingLabel(game::BindAction::GravityWell) + ": Puits 3s  |  " +
+            inputMgr.bindingLabel(game::BindAction::Scoreboard) + ": Scores  |  Esc: Pause" +
+            (soloHint ? "  |  F2: Edit" : "");
+        const ImVec2 hs = ImGui::CalcTextSize(hintStr.c_str());
+        ImGui::SetCursorPosX(std::max(0.0f, (totalW - hs.x) * 0.5f));
+        ImGui::TextColored(ImVec4(0.75f, 0.82f, 0.92f, 0.85f), "%s", hintStr.c_str());
         ImGui::PopFont();
     }
     ImGui::End();
     ImGui::PopStyleVar();
 }
 
-void drawMultiplayerOverlays(
+void drawTopCompass(
     const game::ui::UiFonts& fonts,
     const game::WorldSnapshot& snap,
+    const game::Camera& camera,
+    game::PlayerId localId,
+    int width
+) {
+    using namespace game::ui;
+
+    const float compW = std::min(460.0f, static_cast<float>(width) - 420.0f);
+    if (compW < 220.0f) return;
+    const float compH = 38.0f;
+    const float left = (static_cast<float>(width) - compW) * 0.5f;
+    const float top = 10.0f;
+    const float centerX = left + compW * 0.5f;
+
+    ImDrawList* dl = ImGui::GetForegroundDrawList();
+
+    // Obsidian Glass bar background + border + subtle top cyan highlight
+    dl->AddRectFilled(ImVec2(left, top), ImVec2(left + compW, top + compH), toU32(Palette::BgDeep, 0.80f), 10.0f);
+    dl->AddRect(ImVec2(left, top), ImVec2(left + compW, top + compH), toU32(Palette::Cyan, 0.34f), 10.0f, 0, 1.2f);
+    dl->AddRectFilledMultiColor(
+        ImVec2(left + 12.0f, top),
+        ImVec2(left + compW - 12.0f, top + 2.0f),
+        toU32(Palette::Cyan, 0.15f), toU32(Palette::Cyan, 0.75f),
+        toU32(Palette::Cyan, 0.75f), toU32(Palette::Cyan, 0.15f)
+    );
+
+    // Compute live player heading in degrees [0, 360) (0 = N (-Z), 90 = E (+X), 180 = S (+Z), 270 = O (-X))
+    float headingDeg = std::fmod(camera.yaw() * phys3d::RAD_TO_DEG, 360.0f);
+    if (headingDeg < 0.0f) headingDeg += 360.0f;
+
+    constexpr float HALF_FOV_DEG = 75.0f;
+    const float pxPerDeg = (compW - 28.0f) / (HALF_FOV_DEG * 2.0f);
+
+    dl->PushClipRect(ImVec2(left + 6.0f, top + 2.0f), ImVec2(left + compW - 6.0f, top + compH - 2.0f), true);
+
+    // Tick marks every 15 deg + cardinal/intercardinal labels
+    const int baseStep = static_cast<int>(std::floor((headingDeg - HALF_FOV_DEG) / 15.0f)) * 15;
+    for (int deg = baseStep; deg <= static_cast<int>(headingDeg + HALF_FOV_DEG) + 15; deg += 15) {
+        const float relDeg = static_cast<float>(deg) - headingDeg;
+        if (std::abs(relDeg) > HALF_FOV_DEG + 4.0f) continue;
+
+        const float x = centerX + relDeg * pxPerDeg;
+        const float edgeFade = phys3d::clamp(1.0f - (std::abs(relDeg) / (HALF_FOV_DEG + 2.0f)), 0.12f, 1.0f);
+        int normDeg = deg % 360;
+        if (normDeg < 0) normDeg += 360;
+
+        const char* label = nullptr;
+        bool major = false;
+        if (normDeg == 0)        { label = "N";  major = true; }
+        else if (normDeg == 45)  { label = "NE"; }
+        else if (normDeg == 90)  { label = "E";  major = true; }
+        else if (normDeg == 135) { label = "SE"; }
+        else if (normDeg == 180) { label = "S";  major = true; }
+        else if (normDeg == 225) { label = "SO"; }
+        else if (normDeg == 270) { label = "O";  major = true; }
+        else if (normDeg == 315) { label = "NO"; }
+
+        if (label) {
+            ImGui::PushFont(major ? fonts.bold : fonts.small);
+            const ImVec2 ts = ImGui::CalcTextSize(label);
+            const ImVec4 col = (normDeg == 0) ? Palette::Cyan : (major ? Palette::TextPrimary : Palette::TextMuted);
+            dl->AddText(ImVec2(x - ts.x * 0.5f, top + (major ? 6.0f : 9.0f)), toU32(col, edgeFade), label);
+            ImGui::PopFont();
+            dl->AddLine(ImVec2(x, top + compH - 7.0f), ImVec2(x, top + compH - 2.0f), toU32(col, edgeFade * 0.75f), 1.4f);
+        } else {
+            dl->AddLine(ImVec2(x, top + compH - 6.0f), ImVec2(x, top + compH - 2.0f), toU32(Palette::TextMuted, edgeFade * 0.45f), 1.0f);
+        }
+    }
+
+    // Tactical radar blips: live enemy players & Oddball orb!
+    const game::PlayerNetState* me = nullptr;
+    for (const auto& p : snap.players) {
+        if (p.id == localId) { me = &p; break; }
+    }
+
+    if (me) {
+        auto drawTargetBlip = [&](const phys3d::Vec3& worldPos, const ImVec4& col, bool isDiamond, bool isImportant) {
+            const phys3d::Vec3 relWorld = worldPos - me->position;
+            const float dist = relWorld.length();
+            if (dist < 0.8f) return;
+
+            const phys3d::Vec3 localVec = me->gravityBasis.inverseRotate(relWorld);
+            float relYaw = std::atan2(localVec.x, -localVec.z) - camera.yaw();
+            while (relYaw > phys3d::PI)  relYaw -= phys3d::TWO_PI;
+            while (relYaw < -phys3d::PI) relYaw += phys3d::TWO_PI;
+            const float relDeg = relYaw * phys3d::RAD_TO_DEG;
+
+            const float blipY = top + compH - 11.0f;
+            if (std::abs(relDeg) <= HALF_FOV_DEG - 2.0f) {
+                const float x = centerX + relDeg * pxPerDeg;
+                const float r = isImportant ? 5.5f : 4.2f;
+                if (isDiamond) {
+                    const ImVec2 pts[4] = {{x, blipY - r}, {x + r, blipY}, {x, blipY + r}, {x - r, blipY}};
+                    dl->AddConvexPolyFilled(pts, 4, toU32(col, 0.96f));
+                    dl->AddPolyline(pts, 4, toU32(ImVec4(0.02f, 0.04f, 0.08f, 0.9f)), ImDrawFlags_Closed, 1.3f);
+                } else {
+                    dl->AddCircleFilled(ImVec2(x, blipY), r + 1.5f, toU32(ImVec4(0.02f, 0.04f, 0.08f, 0.85f)));
+                    dl->AddCircleFilled(ImVec2(x, blipY), r, toU32(col, 0.96f));
+                }
+                // Subtle elevation chevron if target is clearly above or below you
+                if (localVec.y > 2.5f) {
+                    dl->AddTriangleFilled(ImVec2(x, blipY - r - 5.0f), ImVec2(x - 3.5f, blipY - r - 1.0f), ImVec2(x + 3.5f, blipY - r - 1.0f), toU32(col, 0.92f));
+                } else if (localVec.y < -2.5f) {
+                    dl->AddTriangleFilled(ImVec2(x, blipY + r + 5.0f), ImVec2(x - 3.5f, blipY + r + 1.0f), ImVec2(x + 3.5f, blipY + r + 1.0f), toU32(col, 0.92f));
+                }
+            } else {
+                // Edge direction chevron when enemy/orb is behind or to your side!
+                const bool toRight = (relDeg > 0.0f);
+                const float ex = toRight ? (left + compW - 11.0f) : (left + 11.0f);
+                const float dir = toRight ? 1.0f : -1.0f;
+                dl->AddTriangleFilled(
+                    ImVec2(ex + dir * 4.5f, blipY),
+                    ImVec2(ex - dir * 3.0f, blipY - 4.5f),
+                    ImVec2(ex - dir * 3.0f, blipY + 4.5f),
+                    toU32(col, 0.85f)
+                );
+            }
+        };
+
+        for (const auto& p : snap.players) {
+            if (p.id == localId || !p.alive) continue;
+            const bool hasOrb = (snap.gameMode == game::GameModeType::Oddball && snap.oddballCarrierId == p.id);
+            const ImVec4 col = hasOrb ? Palette::Gold : (p.isBot ? Palette::Coral : ImVec4(p.color.r, p.color.g, p.color.b, 1.0f));
+            drawTargetBlip(p.position, col, hasOrb, hasOrb || p.weaponUpgraded);
+        }
+
+        // Loose Oddball orb marker on compass
+        if (snap.gameMode == game::GameModeType::Oddball && snap.oddballCarrierId == game::INVALID_PLAYER_ID) {
+            for (const auto& b : snap.bodies) {
+                if (b.shape == phys3d::ShapeType::Sphere && b.color.r > 0.95f && b.color.g > 0.78f && b.color.b < 0.20f) {
+                    drawTargetBlip(b.transform.position, Palette::Gold, true, true);
+                    break;
+                }
+            }
+        }
+    }
+
+    dl->PopClipRect();
+
+    // Center pointer triangle + heading degrees readout
+    dl->AddTriangleFilled(
+        ImVec2(centerX, top + 6.0f),
+        ImVec2(centerX - 5.0f, top - 1.0f),
+        ImVec2(centerX + 5.0f, top - 1.0f),
+        toU32(Palette::Cyan)
+    );
+    char degBuf[16]{};
+    std::snprintf(degBuf, sizeof(degBuf), "%03d", static_cast<int>(std::round(headingDeg)) % 360);
+    ImGui::PushFont(fonts.small);
+    const ImVec2 dsz = ImGui::CalcTextSize(degBuf);
+    const float pillW = dsz.x + 12.0f;
+    dl->AddRectFilled(ImVec2(centerX - pillW * 0.5f, top + compH - 4.0f), ImVec2(centerX + pillW * 0.5f, top + compH + 12.0f), toU32(Palette::BgElevated, 0.94f), 5.0f);
+    dl->AddRect(ImVec2(centerX - pillW * 0.5f, top + compH - 4.0f), ImVec2(centerX + pillW * 0.5f, top + compH + 12.0f), toU32(Palette::Cyan, 0.55f), 5.0f, 0, 1.0f);
+    dl->AddText(ImVec2(centerX - dsz.x * 0.5f, top + compH - 3.0f), toU32(Palette::TextPrimary), degBuf);
+    ImGui::PopFont();
+}
+
+void drawMultiplayerOverlays(
+    const game::ui::UiFonts& fonts,
+    const game::InputManager& inputMgr,
+    const game::WorldSnapshot& snap,
     const game::MultiplayerView& view,
+    const game::Camera& camera,
     game::PlayerId localId,
     game::WeaponType activeWeapon,
     const std::string& headerInfo,
@@ -857,8 +1255,11 @@ void drawMultiplayerOverlays(
                                       ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoInputs |
                                       ImGuiWindowFlags_NoSavedSettings;
 
-    // 1. Top-Center Active Mutator & Oddball Glass Pills
-    float topBannerY = 14.0f;
+    // 0. Top-Center Tactical Compass (Cardinals + Enemy/Orb Radar Markers)
+    drawTopCompass(fonts, snap, camera, localId, width);
+
+    // 1. Top-Center Active Mutator & Oddball Glass Pills (positioned cleanly below compass)
+    float topBannerY = 64.0f;
     if (snap.activeMutator != game::RoundMutator::None) {
         ImGui::SetNextWindowPos(ImVec2(static_cast<float>(width) * 0.5f, topBannerY), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6.0f, 4.0f));
@@ -979,6 +1380,9 @@ void drawMultiplayerOverlays(
     float dashCdRatio = 0.0f;
     float meleeCdRatio = 0.0f;
     float glideCdRatio = 0.0f;
+    float gravGunCdRatio = 0.0f;
+    std::uint8_t pulseAmmo = game::GameSimulation::PULSE_MAG_SIZE;
+    float pulseReloadRatio = 0.0f;
     float speedBuff = 0.0f;
     float staminaBuff = 0.0f;
     float overdriveBuff = 0.0f;
@@ -993,6 +1397,9 @@ void drawMultiplayerOverlays(
             dashCdRatio = p.dashCooldownRatio;
             meleeCdRatio = p.meleeCooldownRatio;
             glideCdRatio = p.glideCooldownRatio;
+            gravGunCdRatio = p.gravityGunCooldownRatio;
+            pulseAmmo = p.pulseAmmo;
+            pulseReloadRatio = p.pulseReloadRatio;
             speedBuff = p.speedBoostTimer;
             staminaBuff = p.staminaBoostTimer;
             overdriveBuff = p.overdriveTimer;
@@ -1042,7 +1449,7 @@ void drawMultiplayerOverlays(
         ImGui::PopStyleVar();
     }
     const bool carryingOddball = (snap.gameMode == game::GameModeType::Oddball && snap.oddballCarrierId == localId);
-    drawWeaponBarHud(fonts, activeWeapon, cdRatio, dashCdRatio, meleeCdRatio, glideCdRatio, carryingOddball, myUpgraded, grappleActive, gliding, width, height, isSolo);
+    drawWeaponBarHud(fonts, inputMgr, activeWeapon, cdRatio, dashCdRatio, meleeCdRatio, glideCdRatio, gravGunCdRatio, pulseAmmo, pulseReloadRatio, carryingOddball, myUpgraded, grappleActive, gliding, width, height, isSolo);
 
     // 4. Full Center Scoreboard when holding TAB (or at match end!)
     if (showFullScoreboard || (snap.matchOver && !snap.slowMoActive)) {
@@ -1297,6 +1704,10 @@ int main(int argc, char** argv) {
     });
     inputManager.init(window);
 
+    // Load saved custom keybinds from disk (next to maps/ folder, portable with zero sudo!)
+    const std::string keybindsPath = (std::filesystem::path(mapsDir).parent_path() / "keybinds.cfg").string();
+    inputManager.loadBindingsFromFile(keybindsPath);
+
     auto stopNetworking = [&]() {
         netClient.disconnect();
         netServer.stop();
@@ -1440,6 +1851,7 @@ int main(int argc, char** argv) {
     int frameCount = 0;
     bool clientMapBound = false;
     bool showNetDebug = false;
+    bool showKeybindsModal = false;
     game::WeaponType activeWeapon = game::WeaponType::PulseRifle;
     game::WorldSnapshot hostPrevSnap;
     bool hasHostPrevSnap = false;
@@ -1456,10 +1868,13 @@ int main(int argc, char** argv) {
         const bool inEditor = (mode == AppMode::Editor);
         const bool isPlaying = (mode == AppMode::Solo || mode == AppMode::HostLan || mode == AppMode::JoinLan);
         const bool pauseMenuOpen = isPlaying && !inputManager.isMouseCaptured();
-        const bool uiBlocksMouse = inMenu || inEditor || pauseMenuOpen;
-        const bool uiBlocksKeyboard = inMenu || inEditor;
+        const bool uiBlocksMouse = inMenu || inEditor || pauseMenuOpen || showKeybindsModal;
+        const bool uiBlocksKeyboard = inMenu || inEditor || showKeybindsModal;
 
         const game::FrameInput input = inputManager.poll(uiBlocksMouse, uiBlocksKeyboard);
+        if (inputManager.consumeBindingsDirty()) {
+            inputManager.saveBindingsToFile(keybindsPath);
+        }
         if (input.quit) {
             break;
         }
@@ -1518,7 +1933,8 @@ int main(int argc, char** argv) {
             const ImGuiWindowFlags rootFlags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
                                                ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
                                                ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar;
-            if (ImGui::Begin("##MainMenuDashboard", nullptr, rootFlags)) {
+            if (!showKeybindsModal) {
+                if (ImGui::Begin("##MainMenuDashboard", nullptr, rootFlags)) {
                 // --- HERO TOP BAR ---
                 ImGui::PushFont(uiFonts.title);
                 ImGui::TextColored(Palette::TextPrimary, "PHYS3D");
@@ -1733,37 +2149,47 @@ int main(int argc, char** argv) {
                     ImGui::Dummy(ImVec2(0.0f, 12.0f));
                     drawSectionHeader(uiFonts, "COMMANDES RAPIDES", Palette::Violet);
 
-                    // Clean two-column key pills cheat sheet
-                    auto keyRow = [&](const char* k1, const char* d1, const char* k2, const char* d2) {
+                    // Clean two-column key cheat sheet reflecting the player's actual custom keybinds!
+                    auto keyRow = [&](const std::string& k1, const char* d1, const std::string& k2, const char* d2) {
                         ImGui::PushFont(uiFonts.small);
-                        ImGui::TextColored(Palette::Cyan, "%-10s", k1);
+                        ImGui::TextColored(Palette::Cyan, "%-10s", k1.c_str());
                         ImGui::SameLine(86.0f);
                         ImGui::TextColored(Palette::TextPrimary, "%s", d1);
                         ImGui::SameLine(rAvailW * 0.52f);
-                        ImGui::TextColored(Palette::Cyan, "%-9s", k2);
+                        ImGui::TextColored(Palette::Cyan, "%-9s", k2.c_str());
                         ImGui::SameLine(rAvailW * 0.52f + 78.0f);
                         ImGui::TextColored(Palette::TextPrimary, "%s", d2);
                         ImGui::PopFont();
                     };
-                    keyRow("ZQSD",     "Deplacer",     "1 / 2 / 3", "Armes");
-                    keyRow("Espace",   "Saut/Planeur", "Clic G/D",  "Tir / GravShift");
-                    keyRow("Ctrl",     "Air Dash",     "F / ClicM", "Couteau");
-                    keyRow("A / Q",    "Grappin",      "C / B / G", "Puits / Gravite");
-                    keyRow("R",        "Overdrive x5", "Tab / Esc", "Scores / Pause");
+                    const std::string moveKeys = inputManager.bindingLabel(game::BindAction::MoveForward)
+                                               + inputManager.bindingLabel(game::BindAction::MoveLeft)
+                                               + inputManager.bindingLabel(game::BindAction::MoveBackward)
+                                               + inputManager.bindingLabel(game::BindAction::MoveRight);
+                    keyRow(moveKeys,                                                      "Deplacer",     "1 / 2 / 3", "Armes");
+                    keyRow(inputManager.bindingLabel(game::BindAction::JumpGlide),        "Saut/Planeur", inputManager.bindingLabel(game::BindAction::GravityShift), "GravShift");
+                    keyRow(inputManager.bindingLabel(game::BindAction::AirDash),          "Air Dash",     inputManager.bindingLabel(game::BindAction::Melee),        "Couteau");
+                    keyRow(inputManager.bindingLabel(game::BindAction::Grapple),          "Grappin",      inputManager.bindingLabel(game::BindAction::GravityWell),  "Puits 3s");
+                    keyRow(inputManager.bindingLabel(game::BindAction::ReloadKillstreak), "Rech./Salve",  inputManager.bindingLabel(game::BindAction::Scoreboard),   "Scores");
 
-                    // Quit button anchored cleanly at bottom of right card
+                    // Keybinds & Quit buttons anchored cleanly at bottom of right card
                     const float remY = ImGui::GetContentRegionAvail().y;
                     if (remY > 44.0f) {
                         ImGui::Dummy(ImVec2(0.0f, remY - 40.0f));
                     }
-                    if (accentButton(uiFonts, "QUITTER LE JEU", ImVec2(-1.0f, 36.0f), Palette::Coral, false)) {
+                    const float botW = (rAvailW - 10.0f) * 0.5f;
+                    if (accentButton(uiFonts, "CONTROLES / TOUCHES", ImVec2(botW, 36.0f), Palette::Cyan, false)) {
+                        showKeybindsModal = true;
+                    }
+                    ImGui::SameLine(0.0f, 10.0f);
+                    if (accentButton(uiFonts, "QUITTER", ImVec2(botW, 36.0f), Palette::Coral, false)) {
                         running = false;
                     }
                 }
                 ImGui::EndChild();
                 ImGui::PopStyleColor();
+                }
+                ImGui::End();
             }
-            ImGui::End();
         }
         // ==================== SOLO MODE (Unified GameSimulation + Bots + Mutators) ====================
         else if (mode == AppMode::Solo) {
@@ -1803,8 +2229,10 @@ int main(int argc, char** argv) {
 
             drawMultiplayerOverlays(
                 uiFonts,
+                inputManager,
                 soloCurrSnap,
                 mpView,
+                camera,
                 soloPlayerId,
                 activeWeapon,
                 tutorialState.active ? "TUTORIEL INTERACTIF" : ("SOLO | " + soloSim.currentMap().name),
@@ -1857,8 +2285,10 @@ int main(int argc, char** argv) {
 
             drawMultiplayerOverlays(
                 uiFonts,
+                inputManager,
                 currSnap,
                 mpView,
+                camera,
                 netServer.localPlayerId(),
                 activeWeapon,
                 "HOST LAN " + hostIpHint + ":" + std::to_string(netServer.port()),
@@ -1912,8 +2342,10 @@ int main(int argc, char** argv) {
 
                 drawMultiplayerOverlays(
                     uiFonts,
+                    inputManager,
                     netClient.currentSnapshot(),
                     mpView,
+                    camera,
                     netClient.localPlayerId(),
                     activeWeapon,
                     "CLIENT LAN | Ping: " + std::to_string(netClient.pingMs()) + " ms (F3: Reseau)",
@@ -1975,7 +2407,7 @@ int main(int argc, char** argv) {
         }
 
         // ==================== PAUSE MENU (Escape in Play Modes) ====================
-        if (pauseMenuOpen) {
+        if (pauseMenuOpen && !showKeybindsModal) {
             using namespace game::ui;
             drawBackdropVignette(input.windowWidth, input.windowHeight, 0.42f, 0.68f);
             ImGui::SetNextWindowPos(ImVec2(input.windowWidth * 0.5f, input.windowHeight * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
@@ -1992,6 +2424,9 @@ int main(int argc, char** argv) {
                 ImGui::Dummy(ImVec2(0.0f, 6.0f));
                 if (accentButton(uiFonts, "REPRENDRE LA PARTIE", ImVec2(-1.0f, 42.0f), Palette::Cyan, true)) {
                     inputManager.setMouseCaptured(true);
+                }
+                if (accentButton(uiFonts, "CONFIGURER LES TOUCHES", ImVec2(-1.0f, 36.0f), Palette::Violet, false)) {
+                    showKeybindsModal = true;
                 }
 
                 if (mode == AppMode::HostLan) {
@@ -2071,6 +2506,10 @@ int main(int argc, char** argv) {
                 }
             }
             ImGui::End();
+        }
+
+        if (showKeybindsModal) {
+            drawKeybindsModal(uiFonts, inputManager, showKeybindsModal, input.windowWidth, input.windowHeight);
         }
 
         ImGui::Render();

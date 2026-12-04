@@ -190,6 +190,9 @@ std::vector<std::uint8_t> encodeWorldSnapshot(const WorldSnapshot& snap) {
         w.write(p.dashCooldownRatio);
         w.write(p.meleeCooldownRatio);
         w.write(p.glideCooldownRatio);
+        w.write(p.gravityGunCooldownRatio);
+        w.write(p.pulseAmmo);
+        w.write(p.pulseReloadRatio);
         w.write(p.speedBoostTimer);
         w.write(p.staminaBoostTimer);
         w.write(p.overdriveTimer);
@@ -282,6 +285,7 @@ bool decodeWorldSnapshot(const std::uint8_t* data, std::size_t size, WorldSnapsh
             !r.read(p.damageFlash) || !r.read(p.healFlash) ||
             !r.read(pFlags) || !r.readVec3(p.grappleAnchor) || !r.read(weap) || !r.read(p.weaponCooldownRatio) ||
             !r.read(p.dashCooldownRatio) || !r.read(p.meleeCooldownRatio) || !r.read(p.glideCooldownRatio) ||
+            !r.read(p.gravityGunCooldownRatio) || !r.read(p.pulseAmmo) || !r.read(p.pulseReloadRatio) ||
             !r.read(p.speedBoostTimer) || !r.read(p.staminaBoostTimer) || !r.read(p.overdriveTimer) ||
             !r.read(kills) || !r.read(deaths) || !r.read(curStreak) || !r.read(bestStreak) || !r.read(p.pingMs) ||
             !r.readColor(p.color)) {

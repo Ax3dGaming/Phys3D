@@ -73,7 +73,9 @@ cmake --build jeu-test-3d/build -j$(nproc)
 
 ## Contrôles
 
-### En jeu
+> **Personnalisation des touches en jeu** : cliquez sur **`CONTROLES / TOUCHES`** dans le menu principal ou **`CONFIGURER LES TOUCHES`** dans le menu Pause (`Échap`) pour rebind n'importe quelle action au clavier ou sur les boutons de souris (dont **Souris 4 / 5** et **Clic molette**), ou activer en 1 clic le **Preset Souris (Pouce)**. Sauvegarde automatique dans `keybinds.cfg`.
+
+### En jeu (par défaut)
 | Touche | Action |
 |---|---|
 | `ZQSD` / `WASD` | Se déplacer |
@@ -81,10 +83,10 @@ cmake --build jeu-test-3d/build -j$(nproc)
 | `Espace` / `Shift` | Sauter (**maintenir `Espace` en l'air = Planeur** pour voler/planer sans dégâts de chute !) / Courir |
 | `Ctrl gauche` | **Air Dash directionnel** : esquive rapide en plein vol ou au sol (`25` stamina, recharge `0,9 s`) |
 | `A` (AZERTY) / `Q` (QWERTY) | **Grappin physique** : maintenir pour se balancer/tracter (`Espace` pour saut-catapulte !) |
-| `1` / `2` / `3` / Molette | Changer d'arme (**Pulse Rifle** / **Rocket Launcher** à recul propulsif / **Gravity Gun**) |
+| `1` / `2` / `3` / Molette | Changer d'arme (**Pulse Rifle** 12 balles / **Rocket Launcher** à recul propulsif / **Gravity Gun** cooldown 30 s) |
 | `Clic gauche` | Tirer avec l'arme active (le Gravity Gun inverse la gravité d'un ennemi ou crée un **Puits de Gravité 3s** qui dévie les projectiles !) |
 | `F` / `Clic molette` | **Couteau (Corps à corps)** : coup rapide `55 PV` (**`100 PV` dans le dos !**) + fort recul sur joueurs/objets |
-| `R` | **Killstreak Overdrive** *(débloqué dès 5 kills d'affilée)* : tire une salve de 3 roquettes + `+40 PV` + Overdrive 10 s |
+| `R` | **Recharger** le Pulse Rifle (12 balles, `1,65 s`) ou déclencher **Killstreak Overdrive** *(dès 5 kills d'affilée)* |
 | `Clic droit` / `V` | **Gravity Shift** : marcher sur le mur / plafond visé (25 stamina) |
 | `C` | **Puits de Gravité (Singularité 3s)** : aspire joueurs/objets et courbe les balles/roquettes adverses |
 | `X` | Réinitialiser sa gravité personnelle |

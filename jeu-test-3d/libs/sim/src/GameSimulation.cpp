@@ -526,6 +526,9 @@ void GameSimulation::startNewRound() {
         p.weaponUpgraded = false;
         p.killstreakReady = false;
         p.overdriveTimer = 0.0f;
+        p.gravityGunCooldown = 0.0f;
+        p.pulseAmmo = PULSE_MAG_SIZE;
+        p.pulseReloadTimer = 0.0f;
         p.oddballScoreAccum = 0.0f;
     }
     reset();
@@ -565,7 +568,20 @@ void GameSimulation::respawnPlayer(PlayerRecord& p) {
         ++m_spawnCursor;
     }
 
+    Vec3 spawnPos = chosen.position;
     Vec3 gDir = (chosen.gravityDir.lengthSq() > EPSILON) ? chosen.gravityDir.normalized() : Vec3{0.0f, -1.0f, 0.0f};
+
+    // When global gravity is inverted (+Y), spawn players cleanly standing on the ceiling!
+    if (m_invertedGravity && std::abs(gDir.y) > 0.7f) {
+        gDir = {0.0f, 1.0f, 0.0f};
+        RaycastHit ceilHit;
+        const Vec3 probeStart{chosen.position.x, chosen.position.y + 0.5f, chosen.position.z};
+        if (m_world.raycast(Ray(probeStart, Vec3::unitY(), 140.0f), ceilHit, LAYER_WORLD, false, p.bodyId) &&
+            ceilHit.normal.y < -0.5f) {
+            spawnPos = ceilHit.point + ceilHit.normal * (m_playerCfg.halfHeight + m_playerCfg.radius + 0.16f);
+        }
+    }
+
     p.gravityBasis = alignUpQuaternion(Quat::identity(), -gDir);
     p.yaw = chosen.yawDeg * DEG_TO_RAD;
     p.pitch = -0.05f;
@@ -579,6 +595,10 @@ void GameSimulation::respawnPlayer(PlayerRecord& p) {
     p.dashCooldown = 0.0f;
     p.meleeCooldown = 0.0f;
     p.glideCooldown = 0.0f;
+    p.pulseAmmo = PULSE_MAG_SIZE;
+    p.pulseReloadTimer = 0.0f;
+    p.botReactionTimer = 0.85f;
+    p.botFireDelay = 0.65f;
     p.speedBoostTimer = 0.0f;
     p.staminaBoostTimer = 0.0f;
     p.overdriveTimer = 0.0f;
@@ -593,13 +613,16 @@ void GameSimulation::respawnPlayer(PlayerRecord& p) {
     p.vitals.reset();
 
     m_gravity.clearPersonalGravity(p.bodyId, &m_world);
-    if (distanceSq(gDir, {0.0f, -1.0f, 0.0f}) > 1e-4f) {
+    const Vec3 globalDir = (m_gravity.defaultGravity().lengthSq() > EPSILON)
+        ? m_gravity.defaultGravity().normalized()
+        : Vec3{0.0f, -1.0f, 0.0f};
+    if (distanceSq(gDir, globalDir) > 1e-4f) {
         m_gravity.setPersonalGravity(p.bodyId, gDir * m_gravity.defaultGravity().length(), &m_world);
     }
 
     if (RigidBody* body = m_world.getBody(p.bodyId)) {
         RigidBodyMotionState st;
-        st.transform = Transform(chosen.position, p.gravityBasis);
+        st.transform = Transform(spawnPos, p.gravityBasis);
         st.linearVelocity = Vec3::zero();
         st.angularVelocity = Vec3::zero();
         st.isSleeping = false;
@@ -738,13 +761,18 @@ void GameSimulation::updateBotAI(PlayerRecord& bot, float dt) {
     const RigidBody* botBody = m_world.getBody(bot.bodyId);
     if (!botBody || !bot.vitals.isAlive()) return;
 
+    bot.botFireDelay = std::max(0.0f, bot.botFireDelay - dt);
     bot.botDecisionTimer -= dt;
     if (bot.botDecisionTimer <= 0.0f) {
-        bot.botDecisionTimer = 1.2f + static_cast<float>(m_rng() % 100) * 0.015f;
+        bot.botDecisionTimer = 1.4f + static_cast<float>(m_rng() % 100) * 0.015f;
         bot.botStrafeDir = (m_rng() % 2 == 0) ? 1.0f : -1.0f;
-        // Periodically vary bot weapon for fun!
+        // Human-like aiming inaccuracy so players can dodge, dash & react fairly!
+        std::uniform_real_distribution<float> spreadDist(-0.15f, 0.15f);
+        bot.botAimOffsetYaw = spreadDist(m_rng);
+        bot.botAimOffsetPitch = spreadDist(m_rng) * 0.65f;
+
         const int wRoll = static_cast<int>(m_rng() % 10);
-        bot.weapon = (wRoll < 5) ? WeaponType::PulseRifle
+        bot.weapon = (wRoll < 6) ? WeaponType::PulseRifle
                    : (wRoll < 8 ? WeaponType::RocketLauncher : WeaponType::GravityDisruptor);
     }
 
@@ -759,11 +787,11 @@ void GameSimulation::updateBotAI(PlayerRecord& bot, float dt) {
     // Oddball priority: chase loose orb, chase carrier, or run away if carrying!
     if (m_settings.gameMode == GameModeType::Oddball) {
         if (m_oddballCarrierId == bot.id) {
-            cmd.moveForward = 1.0f;
-            cmd.moveRight = bot.botStrafeDir * 0.7f;
-            cmd.yaw = bot.yaw + bot.botStrafeDir * 0.9f * dt;
+            cmd.moveForward = 0.85f;
+            cmd.moveRight = bot.botStrafeDir * 0.6f;
+            cmd.yaw = bot.yaw + bot.botStrafeDir * 0.85f * dt;
             cmd.pitch = -0.05f;
-            cmd.buttons = BTN_SPRINT | ((m_rng() % 90 == 0) ? BTN_JUMP : 0);
+            cmd.buttons = ((m_rng() % 110 == 0) ? BTN_JUMP : 0);
             bot.latestInput = cmd;
             return;
         } else if (m_oddballCarrierId == INVALID_PLAYER_ID && m_oddballBodyId != INVALID_BODY_ID) {
@@ -797,39 +825,58 @@ void GameSimulation::updateBotAI(PlayerRecord& bot, float dt) {
     }
 
     if (!hasTarget) {
-        cmd.yaw = bot.yaw + 0.5f * dt;
-        cmd.moveForward = 0.5f;
+        bot.botReactionTimer = 0.75f;
+        cmd.yaw = bot.yaw + 0.45f * dt;
+        cmd.moveForward = 0.45f;
         bot.latestInput = cmd;
         return;
     }
 
-    // Transform direction to target into bot's local gravity basis to compute exact yaw/pitch
-    const Vec3 toTarget = targetPos - playerEyePos(bot);
+    const Vec3 botEye = playerEyePos(bot);
+    const Vec3 toTarget = targetPos - botEye;
     const float dist = toTarget.length();
-    const Vec3 localDir = bot.gravityBasis.inverseRotate(toTarget.normalized());
+    const Vec3 toTargetDir = (dist > EPSILON) ? (toTarget / dist) : Vec3{0.0f, 0.0f, -1.0f};
 
-    const float desiredYaw = std::atan2(localDir.x, -localDir.z);
-    const float desiredPitch = std::asin(clamp(localDir.y, -0.95f, 0.95f));
+    // Check clear line of sight (no wall-hack instant firing when player peeks around a corner!)
+    bool hasLOS = false;
+    if (targetIsEnemy && dist < 42.0f) {
+        RaycastHit wallHit;
+        hasLOS = !m_world.raycast(Ray(botEye, toTargetDir, std::max(0.1f, dist - 0.6f)), wallHit, LAYER_WORLD, false, bot.bodyId);
+    }
 
-    // Smooth yaw turn with wrap-around
+    if (hasLOS) {
+        bot.botReactionTimer = std::max(0.0f, bot.botReactionTimer - dt);
+    } else {
+        // Reset reaction delay when line of sight is broken so player always gets a fair window!
+        bot.botReactionTimer = std::min(0.75f, bot.botReactionTimer + dt * 1.5f);
+    }
+
+    // Transform direction to target into bot's local gravity basis + natural aim spread
+    const Vec3 localDir = bot.gravityBasis.inverseRotate(toTargetDir);
+    const float desiredYaw = std::atan2(localDir.x, -localDir.z) + bot.botAimOffsetYaw;
+    const float desiredPitch = clamp(std::asin(clamp(localDir.y, -0.95f, 0.95f)) + bot.botAimOffsetPitch, -1.2f, 1.2f);
+
+    // Smooth, moderate turn rate (2.6 rad/s instead of snappy aimbot)
     float yawDiff = desiredYaw - bot.yaw;
     while (yawDiff > PI)  yawDiff -= TWO_PI;
     while (yawDiff < -PI) yawDiff += TWO_PI;
 
-    cmd.yaw = bot.yaw + clamp(yawDiff, -4.0f * dt, 4.0f * dt);
-    cmd.pitch = bot.pitch + clamp(desiredPitch - bot.pitch, -3.5f * dt, 3.5f * dt);
+    cmd.yaw = bot.yaw + clamp(yawDiff, -2.6f * dt, 2.6f * dt);
+    cmd.pitch = bot.pitch + clamp(desiredPitch - bot.pitch, -2.4f * dt, 2.4f * dt);
 
-    // Movement & strafing
-    cmd.moveForward = (dist > 11.0f) ? 1.0f : (dist < 4.5f && targetIsEnemy ? -0.6f : 0.35f);
-    cmd.moveRight = bot.botStrafeDir * 0.75f;
-    if (dist > 14.0f) cmd.buttons |= BTN_SPRINT;
-    if ((m_rng() % 110) == 0) cmd.buttons |= BTN_JUMP;
+    // Relaxed movement & strafing
+    cmd.moveForward = (dist > 13.0f) ? 0.85f : (dist < 5.5f && targetIsEnemy ? -0.45f : 0.25f);
+    cmd.moveRight = bot.botStrafeDir * 0.55f;
+    if ((m_rng() % 150) == 0) cmd.buttons |= BTN_JUMP;
 
-    // Shoot when reasonably aimed at an enemy and line-of-sight is clear
-    if (targetIsEnemy && std::abs(yawDiff) < 0.25f && dist < 45.0f && bot.shootCooldown <= 0.0f) {
-        if ((m_rng() % 4) == 0) {
-            cmd.buttons |= BTN_SHOOT;
-        }
+    // Fire only with clear LOS, after human reaction delay, with spaced-out cadence!
+    if (hasLOS && bot.botReactionTimer <= 0.0f && bot.botFireDelay <= 0.0f &&
+        std::abs(yawDiff) < 0.26f && dist < 38.0f && bot.shootCooldown <= 0.0f) {
+        cmd.buttons |= BTN_SHOOT;
+        bot.botFireDelay = 0.72f + static_cast<float>(m_rng() % 45) * 0.01f; // ~0.72s..1.17s between bot shots
+        std::uniform_real_distribution<float> spreadDist(-0.15f, 0.15f);
+        bot.botAimOffsetYaw = spreadDist(m_rng);
+        bot.botAimOffsetPitch = spreadDist(m_rng) * 0.65f;
     }
 
     bot.latestInput = cmd;
@@ -1120,6 +1167,12 @@ void GameSimulation::triggerVictory(PlayerId winnerId, const std::string& winner
 
 void GameSimulation::damagePlayer(PlayerRecord& victim, float amount, PlayerId attacker, const char* cause, bool bypassCooldown) {
     if (m_matchOver) return;
+    // Scale down AI bot damage so training bots feel fair and give players time to react!
+    if (attacker != INVALID_PLAYER_ID && attacker != victim.id) {
+        if (auto aIt = m_players.find(attacker); aIt != m_players.end() && aIt->second.isBot) {
+            amount *= 0.55f;
+        }
+    }
     const bool wasAlive = victim.vitals.isAlive();
     if (!victim.vitals.takeDamage(amount, bypassCooldown)) return;
 
@@ -1196,6 +1249,8 @@ void GameSimulation::activateKillstreak(PlayerRecord& shooter) {
     shooter.killstreakReady = false;
     shooter.weaponUpgraded = true;
     shooter.overdriveTimer = 10.0f;
+    shooter.pulseAmmo = PULSE_MAG_SIZE;
+    shooter.pulseReloadTimer = 0.0f;
     shooter.vitals.heal(40.0f);
     shooter.vitals.restoreStamina(100.0f);
 
@@ -1267,6 +1322,16 @@ void GameSimulation::fireActiveWeapon(PlayerRecord& shooter) {
 }
 
 void GameSimulation::firePulseRifle(PlayerRecord& shooter) {
+    if (shooter.pulseReloadTimer > 0.0f) return;
+    if (shooter.pulseAmmo <= 0) {
+        shooter.pulseReloadTimer = PULSE_RELOAD_TIME;
+        return;
+    }
+    --shooter.pulseAmmo;
+    if (shooter.pulseAmmo <= 0) {
+        shooter.pulseReloadTimer = PULSE_RELOAD_TIME;
+    }
+
     const float cdScale = (shooter.weaponUpgraded || shooter.overdriveTimer > 0.0f) ? 0.72f : 1.0f;
     const float dmgBonus = (shooter.weaponUpgraded || shooter.overdriveTimer > 0.0f) ? 1.25f : 1.0f;
     shooter.shootCooldown = 0.22f * cdScale;
@@ -1308,6 +1373,16 @@ void GameSimulation::firePulseRifle(PlayerRecord& shooter) {
 }
 
 void GameSimulation::fireBouncyBullet(PlayerRecord& shooter) {
+    if (shooter.pulseReloadTimer > 0.0f) return;
+    if (shooter.pulseAmmo <= 0) {
+        shooter.pulseReloadTimer = PULSE_RELOAD_TIME;
+        return;
+    }
+    --shooter.pulseAmmo;
+    if (shooter.pulseAmmo <= 0) {
+        shooter.pulseReloadTimer = PULSE_RELOAD_TIME;
+    }
+
     shooter.shootCooldown = 0.24f;
     shooter.shootCooldownMax = 0.24f;
     applyRecoil(shooter, 150.0f);
@@ -1392,8 +1467,10 @@ void GameSimulation::fireRocketLauncher(PlayerRecord& shooter) {
 }
 
 void GameSimulation::fireGravityDisruptor(PlayerRecord& shooter) {
-    shooter.shootCooldown = 0.85f;
-    shooter.shootCooldownMax = 0.85f;
+    if (shooter.gravityGunCooldown > 0.0f) return;
+    shooter.gravityGunCooldown = GRAVITY_GUN_COOLDOWN;
+    shooter.shootCooldown = 0.35f;
+    shooter.shootCooldownMax = 0.35f;
     applyRecoil(shooter, 300.0f);
 
     const Vec3 eye = playerEyePos(shooter);
@@ -1776,6 +1853,14 @@ void GameSimulation::stepTick(float fixedDt) {
         p.dashCooldown = std::max(0.0f, p.dashCooldown - simDt * ((p.staminaBoostTimer > 0.0f || p.overdriveTimer > 0.0f) ? 2.0f : 1.0f));
         p.meleeCooldown = std::max(0.0f, p.meleeCooldown - simDt);
         p.glideCooldown = std::max(0.0f, p.glideCooldown - simDt * ((p.staminaBoostTimer > 0.0f || p.overdriveTimer > 0.0f) ? 2.0f : 1.0f));
+        p.gravityGunCooldown = std::max(0.0f, p.gravityGunCooldown - simDt);
+        if (p.pulseReloadTimer > 0.0f) {
+            p.pulseReloadTimer -= simDt * (p.overdriveTimer > 0.0f ? 1.5f : 1.0f);
+            if (p.pulseReloadTimer <= 0.0f) {
+                p.pulseReloadTimer = 0.0f;
+                p.pulseAmmo = PULSE_MAG_SIZE;
+            }
+        }
 
         p.yaw = p.latestInput.yaw;
         p.pitch = clamp(p.latestInput.pitch, -1.45f, 1.45f);
@@ -1860,6 +1945,7 @@ void GameSimulation::stepTick(float fixedDt) {
         const bool wantSprint = (btns & BTN_SPRINT) != 0;
         const bool sprinting = wantSprint && isMoving && p.vitals.consumeSprint(simDt);
         float speedMult = (p.speedBoostTimer > 0.0f) ? 1.45f : 1.0f;
+        if (p.isBot) speedMult *= 0.82f;
         if (p.overdriveTimer > 0.0f) speedMult *= 1.20f;
         else if (p.currentStreak >= 3) speedMult *= 1.15f;
         const float speed = (sprinting ? m_playerCfg.sprintSpeed : m_playerCfg.walkSpeed) * speedMult;
@@ -1929,8 +2015,14 @@ void GameSimulation::stepTick(float fixedDt) {
             doAirDash(p, *body, moveDir, isMoving, grounded);
         }
 
-        // Weapons, Melee Knife, Killstreak Overdrive & Gravity Abilities
-        if (btns & BTN_KILLSTREAK)                                   activateKillstreak(p);
+        // Weapons, Manual Reload / Killstreak Overdrive [R], Melee Knife & Gravity Abilities
+        if (btns & BTN_KILLSTREAK) {
+            if (p.killstreakReady) {
+                activateKillstreak(p);
+            } else if (p.pulseReloadTimer <= 0.0f && p.pulseAmmo < PULSE_MAG_SIZE) {
+                p.pulseReloadTimer = PULSE_RELOAD_TIME;
+            }
+        }
         if (btns & BTN_MELEE)                                        doMeleeAttack(p);
         if (btns & BTN_SHOOT)                                        fireActiveWeapon(p);
         if ((btns & BTN_GRAVITY_SHIFT) || (btns & BTN_RAYCAST_PUSH)) doGravityShift(p);
@@ -2083,6 +2175,9 @@ WorldSnapshot GameSimulation::buildSnapshot() const {
         ps.dashCooldownRatio = clamp(p.dashCooldown / AIR_DASH_COOLDOWN, 0.0f, 1.0f);
         ps.meleeCooldownRatio = clamp(p.meleeCooldown / MELEE_COOLDOWN, 0.0f, 1.0f);
         ps.glideCooldownRatio = clamp(p.glideCooldown / GLIDE_COOLDOWN, 0.0f, 1.0f);
+        ps.gravityGunCooldownRatio = clamp(p.gravityGunCooldown / GRAVITY_GUN_COOLDOWN, 0.0f, 1.0f);
+        ps.pulseAmmo = static_cast<std::uint8_t>(std::clamp(p.pulseAmmo, 0, PULSE_MAG_SIZE));
+        ps.pulseReloadRatio = clamp(p.pulseReloadTimer / PULSE_RELOAD_TIME, 0.0f, 1.0f);
         ps.speedBoostTimer = p.speedBoostTimer;
         ps.staminaBoostTimer = p.staminaBoostTimer;
         ps.overdriveTimer = p.overdriveTimer;
@@ -2184,6 +2279,9 @@ const PlayerNetState* GameSimulation::findPlayerState(PlayerId id) const {
     m_scratchPlayerState.dashCooldownRatio = clamp(p.dashCooldown / AIR_DASH_COOLDOWN, 0.0f, 1.0f);
     m_scratchPlayerState.meleeCooldownRatio = clamp(p.meleeCooldown / MELEE_COOLDOWN, 0.0f, 1.0f);
     m_scratchPlayerState.glideCooldownRatio = clamp(p.glideCooldown / GLIDE_COOLDOWN, 0.0f, 1.0f);
+    m_scratchPlayerState.gravityGunCooldownRatio = clamp(p.gravityGunCooldown / GRAVITY_GUN_COOLDOWN, 0.0f, 1.0f);
+    m_scratchPlayerState.pulseAmmo = static_cast<std::uint8_t>(std::clamp(p.pulseAmmo, 0, PULSE_MAG_SIZE));
+    m_scratchPlayerState.pulseReloadRatio = clamp(p.pulseReloadTimer / PULSE_RELOAD_TIME, 0.0f, 1.0f);
     m_scratchPlayerState.speedBoostTimer = p.speedBoostTimer;
     m_scratchPlayerState.staminaBoostTimer = p.staminaBoostTimer;
     m_scratchPlayerState.overdriveTimer = p.overdriveTimer;
